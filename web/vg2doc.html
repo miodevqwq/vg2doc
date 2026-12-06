@@ -147,7 +147,7 @@
       </div>
       <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:12px">
         <input id="noAuth" type="checkbox" style="width:auto">
-        <span>后端不鉴权（自己部署时用，跳过解析服务的人机验证）</span>
+        <span>解析服务后端不鉴权（自己部署时用，跳过人机验证）</span>
       </label>
 
       <hr class="divider">
@@ -449,7 +449,7 @@ async function getJson(url, opts) {
 }
 
 /* ---------- 人机验证换令牌 ----------
-   后端 1 小时有效期；勾了「后端不鉴权」就完全跳过。 */
+   后端 1 小时有效期；勾了「解析服务后端不鉴权」就完全跳过。 */
 let TOKEN = { value: "", exp: 0 };
 
 function loadToken() {
