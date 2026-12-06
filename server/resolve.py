@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import ssl
 import sys
 import threading
 import time
@@ -274,6 +275,7 @@ class Handler(BaseHTTPRequestHandler):
     static_dir: str = ""
     no_auth: bool = False
     rate_limit: int = 40
+    acme_dir: str = ""      # ACME 挑战文件目录（Let's Encrypt 签发/续期用）
 
     def _bearer(self) -> str:
         raw = self.headers.get("Authorization") or ""
@@ -311,6 +313,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 路由 ----------
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?")[0]
+
+        # Let's Encrypt HTTP-01 校验：把 /.well-known/acme-challenge/<token> 原样吐出来
+        if path.startswith("/.well-known/acme-challenge/"):
+            self._serve_acme(path.rsplit("/", 1)[-1])
+            return
 
         if self.static_dir and path in ("/", "/index.html", "/vg2doc.html"):
             self._serve_static()
@@ -350,6 +357,22 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"code": -1, "error": "验证答案不对或已过期"})
             return
         self._json(200, _issue_token())
+
+    def _serve_acme(self, token: str) -> None:
+        """普通 HTTP 端口上响应 Let's Encrypt 的 HTTP-01 校验。"""
+        if not self.acme_dir or not re.fullmatch(r"[A-Za-z0-9_\-]+", token or ""):
+            self._json(404, {"error": "not found"})
+            return
+        f = Path(self.acme_dir) / token
+        if not f.is_file():
+            self._json(404, {"error": "not found"})
+            return
+        body = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _serve_static(self) -> None:
         file = Path(self.static_dir) / "vg2doc.html"
@@ -424,18 +447,40 @@ def main() -> int:
                     help="关闭人机验证（自己部署、不想让访客做题时用）")
     ap.add_argument("--rate-limit", type=int, default=40,
                     help="每个 IP 每分钟最多请求数（0 = 不限）")
+    ap.add_argument("--acme-dir", default="",
+                    help="ACME 挑战文件目录，配合 certbot --webroot 签发/续期用")
+    ap.add_argument("--tls-cert", default="", help="证书文件（fullchain.pem），给了才开 HTTPS")
+    ap.add_argument("--tls-key", default="", help="私钥文件（privkey.pem）")
+    ap.add_argument("--tls-port", type=int, default=443)
     args = ap.parse_args()
 
     Handler.static_dir = args.static_dir
     Handler.no_auth = args.no_auth
     Handler.rate_limit = args.rate_limit
+    Handler.acme_dir = args.acme_dir
+
     srv = Server((args.host, args.port), Handler)
-    log(f"解析服务已启动：http://{args.host}:{args.port}")
+    scheme = "https" if args.tls_cert else "http"
+    log(f"解析服务已启动：{scheme}://{args.host}:{args.port}")
     log("  只提供 /bili（取直链）与静态页面，不转发任何视频字节")
     log(f"  人机验证：{'⚠ 已关闭（任何人可直调 /bili）' if args.no_auth else '开启（做题换 1 小时令牌）'}")
     log(f"  限流：{'关闭' if args.rate_limit <= 0 else str(args.rate_limit) + ' 次/分钟/IP'}")
     if args.static_dir:
         log(f"  网页目录 {args.static_dir}")
+    if args.acme_dir:
+        log(f"  ACME 挑战目录 {args.acme_dir}")
+
+    # HTTPS 监听：同一个 Handler，另起一个带 TLS 的 server 跑在后台线程
+    tls_srv = None
+    if args.tls_cert and args.tls_key:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(args.tls_cert, args.tls_key)
+        tls_srv = Server((args.host, args.tls_port), Handler)
+        tls_srv.socket = ctx.wrap_socket(tls_srv.socket, server_side=True)
+        threading.Thread(target=tls_srv.serve_forever, daemon=True).start()
+        log(f"  HTTPS 已开启：https://{args.host}:{args.tls_port}")
+
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
