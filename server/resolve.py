@@ -89,12 +89,116 @@ def _rate_ok(ip: str, limit: int, window: float = 60.0) -> bool:
         return True
 
 
-def _new_challenge() -> dict:
+# ---------- 图形验证码（纯标准库生成 PNG，不依赖 Pillow）----------
+# 5x7 点阵字模，只覆盖用得到的字符
+_FONT: dict[str, tuple[str, ...]] = {
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
+    "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+    "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
+}
+
+
+def _png_bytes(w: int, h: int, rows: list[bytearray]) -> bytes:
+    """最小 PNG 编码器（8 位真彩色，无滤波）。"""
+    import struct
+    import zlib
+
+    raw = b"".join(b"\x00" + bytes(r) for r in rows)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _render_captcha(expr: str) -> bytes:
+    """把算式渲染成一张带干扰的 PNG，让人能读、让脚本不好读。
+
+    绘制顺序很重要：干扰先画、文字最后画。反过来文字会被噪点糊掉，
+    人看着难受，OCR 反而照样能认。
+    """
+    import random
+
+    scale = 7                     # 每个点阵像素放大倍数
+    gw, gh = 5 * scale, 7 * scale  # 单字符尺寸
+    pad_x, pad_y = 16, 14
+    gap = 10
+    w = pad_x * 2 + len(expr) * gw + (len(expr) - 1) * gap
+    h = pad_y * 2 + gh
+
+    bg = random.randint(238, 252)
+    rows = [bytearray([bg, bg, bg] * w) for _ in range(h)]
+
+    def put(x: int, y: int, rgb: tuple[int, int, int]) -> None:
+        if 0 <= x < w and 0 <= y < h:
+            i = x * 3
+            rows[y][i:i + 3] = bytes(rgb)
+
+    # 1) 背景噪点
+    for _ in range(140):
+        v = random.randint(205, 232)
+        put(random.randint(0, w - 1), random.randint(0, h - 1), (v, v, v))
+
+    # 2) 干扰线（浅色，画在文字下面）
+    for _ in range(3):
+        x1, y1 = random.randint(0, w - 1), random.randint(0, h - 1)
+        x2, y2 = random.randint(0, w - 1), random.randint(0, h - 1)
+        c = (random.randint(178, 205),) * 3
+        steps = max(abs(x2 - x1), abs(y2 - y1)) or 1
+        for s in range(steps + 1):
+            put(x1 + (x2 - x1) * s // steps, y1 + (y2 - y1) * s // steps, c)
+
+    # 3) 文字画在最上层：位置抖动 + 深浅抖动
+    x = pad_x
+    for ch in expr:
+        glyph = _FONT.get(ch)
+        if glyph:
+            dark = random.randint(10, 45)
+            color = (dark, dark + random.randint(0, 20), dark + random.randint(10, 45))
+            oy = pad_y + random.randint(-2, 2)
+            ox = x + random.randint(-1, 1)
+            for gy, line in enumerate(glyph):
+                for gx, bit in enumerate(line):
+                    if bit != "1":
+                        continue
+                    for dy in range(scale):
+                        for dx in range(scale):
+                            put(ox + gx * scale + dx, oy + gy * scale + dy, color)
+        x += gw + gap
+
+    return _png_bytes(w, h, rows)
+
+
+def _captcha_data_url(expr: str) -> str:
+    import base64
+
+    return "data:image/png;base64," + base64.b64encode(_render_captcha(expr)).decode("ascii")
+
+
+def _new_challenge(debug: bool = False) -> dict:
     import random
 
     a, b = random.randint(11, 89), random.randint(11, 89)
-    question = f"{a} + {b} 等于多少？"
-    answer = str(a + b)
+    if random.random() < 0.5:
+        expr, answer = f"{a}+{b}", str(a + b)
+    else:
+        hi, lo = max(a, b), min(a, b)
+        expr, answer = f"{hi}-{lo}", str(hi - lo)
     cid = secrets.token_urlsafe(12)
     now = time.time()
     with _CTX_LOCK:
@@ -102,7 +206,14 @@ def _new_challenge() -> dict:
             if exp < now:
                 _CHALLENGES.pop(k, None)
         _CHALLENGES[cid] = (answer, now + CHALLENGE_TTL)
-    return {"id": cid, "question": question, "expires_in": CHALLENGE_TTL}
+    out = {
+        "id": cid,
+        "image": _captcha_data_url(expr),
+        "expires_in": CHALLENGE_TTL,
+    }
+    if debug:                      # 仅本地自动化测试：把答案也带出来，公网绝不能开
+        out["answer"] = answer
+    return out
 
 
 def _check_challenge(cid: str, answer: str) -> bool:
@@ -276,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
     no_auth: bool = False
     rate_limit: int = 40
     acme_dir: str = ""      # ACME 挑战文件目录（Let's Encrypt 签发/续期用）
+    captcha_debug: bool = False  # 把答案带进 JSON，仅本地自动化测试用
 
     def _bearer(self) -> str:
         raw = self.headers.get("Authorization") or ""
@@ -331,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _rate_ok(ip, self.rate_limit):
                 self._json(429, {"error": "请求太频繁，稍后再试"})
                 return
-            self._json(200, _new_challenge())
+            self._json(200, _new_challenge(self.captcha_debug))
             return
         if path.startswith("/bili"):
             self._bili()
@@ -452,12 +564,15 @@ def main() -> int:
     ap.add_argument("--tls-cert", default="", help="证书文件（fullchain.pem），给了才开 HTTPS")
     ap.add_argument("--tls-key", default="", help="私钥文件（privkey.pem）")
     ap.add_argument("--tls-port", type=int, default=443)
+    ap.add_argument("--captcha-debug", action="store_true",
+                    help="把验证码答案带进接口返回，仅本地自动化测试用（公网别开）")
     args = ap.parse_args()
 
     Handler.static_dir = args.static_dir
     Handler.no_auth = args.no_auth
     Handler.rate_limit = args.rate_limit
     Handler.acme_dir = args.acme_dir
+    Handler.captcha_debug = args.captcha_debug
 
     srv = Server((args.host, args.port), Handler)
     scheme = "https" if args.tls_cert else "http"

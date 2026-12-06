@@ -81,19 +81,14 @@ class CDP {
   const loaded = await cdp.eval(`(async () => {
     document.getElementById('resolverUrl').value = '${RESOLVER}';
     document.getElementById('videoUrl').value = ${JSON.stringify(PAGE_URL)};
+    // 验证码是图片，浏览器无法自动识别；E2E 用 --no-auth 的服务，
+    // 勾上「解析服务后端不鉴权」直接跳过（验证码逻辑由 auth_test.py 覆盖）
+    if (${JSON.stringify(process.env.VG2DOC_NOAUTH === "1")}) {
+      document.getElementById('noAuth').checked = true;
+    }
     document.getElementById('loadUrl').click();
-    // 需要人机验证时，自动答题
     for (let i = 0; i < 900; i++) {
       await new Promise(r => setTimeout(r, 1000));
-      const box = document.getElementById('challengeBox');
-      if (box && !box.hidden) {
-        const q = document.getElementById('challengeQ').textContent;
-        const m = /(\\d+)\\s*\\+\\s*(\\d+)/.exec(q);
-        if (m) {
-          document.getElementById('challengeA').value = String(+m[1] + +m[2]);
-          document.getElementById('challengeOk').click();
-        }
-      }
       if (state.file && state.vw > 0) break;
       if (state.failed) break;
     }

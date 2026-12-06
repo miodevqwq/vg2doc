@@ -57,17 +57,14 @@ ck("提示需要人机验证", "人机验证" in str(d.get("error")), d.get("err
 
 print("\n[3] 答错题拿不到令牌")
 st, ch = get("/challenge")
-ck("拿到题目", st == 200 and "question" in ch, ch)
-print("     题目：" + str(ch.get("question")))
+ck("拿到图片验证码", st == 200 and str(ch.get("image","")).startswith("data:image/png;base64,"), str(ch)[:80])
+print("     图片字节数：约 " + str(len(ch.get("image",""))*3//4))
 st, d = post("/token", {"id": ch["id"], "answer": "999999"})
 ck("答错被拒 400", st == 400, [st, d])
 
-print("\n[4] 答对换令牌")
+print("\n[4] 答对换令牌（用 --captcha-debug 带出的 answer）")
 st, ch = get("/challenge")
-q = ch["question"]
-# 只有 "a + b 等于多少" 这一种真正会用的形式
-m = re.search(r"(\d+)\s*\+\s*(\d+)\s*等于", q)
-answer = str(int(m.group(1)) + int(m.group(2)))
+answer = str(ch["answer"])
 st, tok = post("/token", {"id": ch["id"], "answer": answer})
 ck("拿到令牌", st == 200 and tok.get("token"), [st, tok])
 ck("有效期 3600 秒", tok.get("expires_in") == 3600, tok.get("expires_in"))
@@ -80,8 +77,7 @@ ck("拿到直链", bool(d.get("url")), str(d)[:100])
 
 print("\n[6] 挑战是一次性的（同一 id 不能复用）")
 st, ch2 = get("/challenge")
-m = re.search(r"(\d+)\s*\+\s*(\d+)\s*等于", ch2["question"])
-a2 = str(int(m.group(1)) + int(m.group(2)))
+a2 = str(ch2["answer"])
 st1, _ = post("/token", {"id": ch2["id"], "answer": a2})
 st2, _ = post("/token", {"id": ch2["id"], "answer": a2})
 ck("首次成功", st1 == 200, st1)

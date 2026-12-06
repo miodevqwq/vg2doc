@@ -102,7 +102,7 @@ bash server/deploy-ubuntu.sh        # 装成 systemd 服务，监听 80，开机
 | --- | --- |
 | `GET /` | 网页版 |
 | `GET /health` | 健康检查 |
-| `GET /challenge` → `POST /token` | 人机验证换 1 小时令牌 |
+| `GET /challenge` → `POST /token` | 图形验证码换 1 小时令牌 |
 | `GET /bili?url=…` | 取直链（需带令牌） |
 
 想给朋友用又不想让他们做题：服务端加 `--no-auth`，网页版「高级」里勾「后端不鉴权」。

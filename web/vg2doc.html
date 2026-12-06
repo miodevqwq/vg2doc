@@ -101,6 +101,10 @@
   }
   .challenge .q{font-size:14px; color:var(--ink)}
   .challenge b{font-family:ui-monospace,Consolas,monospace; font-size:15px; color:var(--accent)}
+  .captcha-img{
+    height:46px; padding:4px 8px; background:#fff;
+    border:1px solid var(--rule); border-radius:2px; image-rendering:pixelated;
+  }
   footer.legal{
     margin:26px 0 0; padding-top:16px; border-top:1px solid var(--rule);
     font-size:12px; line-height:1.9; color:var(--ink3); text-align:center;
@@ -212,9 +216,13 @@
     </div>
 
     <div id="challengeBox" class="challenge" hidden>
-      <div class="q">🤖 人机验证：<b id="challengeQ"></b></div>
+      <div class="q">🤖 人机验证：请计算图中的算式</div>
+      <div class="row" style="margin-top:8px; align-items:center">
+        <img id="challengeImg" alt="验证码" class="captcha-img">
+        <button id="challengeNew" class="ghost tiny" title="看不清？换一张">换一张</button>
+      </div>
       <div class="row" style="margin-top:8px">
-        <input id="challengeA" type="text" inputmode="numeric" placeholder="填写答案" style="width:140px">
+        <input id="challengeA" type="text" inputmode="numeric" placeholder="填写结果" style="width:140px">
         <button id="challengeOk" class="ghost tiny">确定</button>
         <span class="hint" style="margin:0">通过后 1 小时内不用再做</span>
       </div>
@@ -469,28 +477,50 @@ function clearToken() {
   try { localStorage.removeItem("vg2doc.token"); } catch (e) {}
 }
 
-/* 弹出一个内联输入框让用户回答算题，返回 Promise<string> */
-function askChallenge(question) {
+/* 弹出图形验证码让用户填写结果。返回 Promise<{id, answer}>；
+   点「换一张」会用最新拿到的 challenge 再问一次。 */
+function askChallenge(first) {
   return new Promise((resolve) => {
     const box = $("challengeBox");
-    $("challengeQ").textContent = question;
-    $("challengeA").value = "";
+    let cur = first;
+
+    const show = (ch) => {
+      cur = ch;
+      $("challengeImg").src = ch.image;
+      $("challengeA").value = "";
+    };
+    show(first);
     box.hidden = false;
     box.scrollIntoView({ behavior: "smooth", block: "center" });
     $("challengeA").focus();
+
+    const cleanup = () => {
+      box.hidden = true;
+      $("challengeOk").removeEventListener("click", done);
+      $("challengeNew").removeEventListener("click", renew);
+      $("challengeA").removeEventListener("keydown", onKey);
+    };
     const done = () => {
       const v = $("challengeA").value.trim();
       if (!v) { $("challengeA").focus(); return; }
       cleanup();
-      resolve(v);
+      resolve({ id: cur.id, answer: v });
     };
-    const cleanup = () => {
-      box.hidden = true;
-      $("challengeOk").removeEventListener("click", done);
-      $("challengeA").removeEventListener("keydown", onKey);
+    const renew = async () => {
+      $("challengeImg").style.opacity = "0.4";
+      try {
+        const ch = await getJson(cfg().resolverUrl + "/challenge", { timeout: 30000 });
+        show(ch);
+      } catch (e) {
+        log("换一张失败：" + e.message);
+      } finally {
+        $("challengeImg").style.opacity = "1";
+        $("challengeA").focus();
+      }
     };
     const onKey = (e) => { if (e.key === "Enter") done(); };
     $("challengeOk").addEventListener("click", done);
+    $("challengeNew").addEventListener("click", renew);
     $("challengeA").addEventListener("keydown", onKey);
   });
 }
@@ -502,9 +532,9 @@ async function ensureToken(force) {
   if (!force && TOKEN.value && TOKEN.exp > Date.now()) return TOKEN.value;
 
   const ch = await getJson(c.resolverUrl + "/challenge", { timeout: 30000 });
-  log("人机验证：" + ch.question);
-  const answer = await askChallenge(ch.question);
-  const r = await postJson(c.resolverUrl + "/token", { id: ch.id, answer }, null, { timeout: 30000 });
+  log("人机验证：请计算图中的算式");
+  const { id, answer } = await askChallenge(ch);
+  const r = await postJson(c.resolverUrl + "/token", { id, answer }, null, { timeout: 30000 });
   if (!r || !r.token) throw new Error("验证没通过：" + ((r && r.error) || "无返回"));
   saveToken(r.token, r.expires_in || 3600);
   log("验证通过，令牌 1 小时内有效");
