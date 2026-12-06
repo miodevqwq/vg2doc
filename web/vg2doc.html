@@ -1,0 +1,1671 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视频攻略 → 图文攻略</title>
+<style>
+  :root{
+    --ink:#1c1a17; --ink2:#4a453d; --ink3:#7a7368;
+    --paper:#fdfcf8; --bg:#efece3; --rule:#d8d2c4; --accent:#8b2f1d;
+    --mark:#f2e9d8; --ok:#2f6b3a; --warn:#8a5a12; --err:#8b2f1d;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Songti SC","SimSun","Noto Serif CJK SC",Georgia,serif;
+    font-size:15px; line-height:1.7;
+  }
+  .wrap{max-width:1000px; margin:0 auto; padding:40px 24px 80px}
+  header.top{margin-bottom:26px}
+  header.top .kicker{
+    font-family:ui-monospace,Consolas,monospace; font-size:11px;
+    letter-spacing:.22em; text-transform:uppercase; color:var(--accent); margin-bottom:10px;
+  }
+  header.top h1{margin:0 0 8px; font-size:30px; letter-spacing:.01em}
+  header.top p{margin:0; color:var(--ink3); font-size:13.5px}
+  .card{
+    background:var(--paper); border:1px solid var(--rule); padding:22px 26px;
+    margin-bottom:18px; box-shadow:0 1px 0 rgba(0,0,0,.03);
+  }
+  .card h2{
+    margin:0 0 16px; font-size:16px; font-weight:700;
+    display:flex; align-items:center; gap:10px;
+  }
+  .card h2 .n{
+    display:inline-flex; align-items:center; justify-content:center;
+    width:22px; height:22px; border-radius:50%; background:var(--ink); color:var(--paper);
+    font-family:ui-monospace,Consolas,monospace; font-size:11px; font-weight:600; flex:0 0 auto;
+  }
+  .grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px 16px}
+  label.f{display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--ink2)}
+  label.f .hint-inline{color:var(--ink3); font-size:11.5px; font-family:ui-monospace,Consolas,monospace}
+  label.f .hint-inline.privacy{color:var(--ok); font-weight:600}
+  input[type=text],input[type=password],input[type=url],select,textarea{
+    font:inherit; font-size:13.5px; padding:7px 10px; border:1px solid var(--rule);
+    background:#fff; color:var(--ink); border-radius:2px; width:100%;
+    font-family:ui-monospace,Consolas,monospace;
+  }
+  input:focus,textarea:focus,select:focus{outline:2px solid var(--mark); outline-offset:0; border-color:var(--accent)}
+  textarea{resize:vertical; min-height:88px; line-height:1.6}
+  button{
+    font:inherit; font-size:13.5px; padding:8px 18px; border:1px solid var(--ink);
+    background:var(--ink); color:var(--paper); border-radius:2px; cursor:pointer;
+    font-family:ui-monospace,Consolas,monospace;
+  }
+  button:hover:not(:disabled){background:var(--accent); border-color:var(--accent)}
+  button:disabled{opacity:.4; cursor:not-allowed}
+  button.ghost{background:transparent; color:var(--ink)}
+  button.ghost:hover:not(:disabled){background:var(--mark); color:var(--ink)}
+  button.tiny{font-size:11.5px; padding:4px 10px}
+  .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+  .row .sep{color:var(--ink3); font-size:12px}
+  .hint{color:var(--ink3); font-size:12.5px; margin:10px 0 0; line-height:1.65}
+  .hint code{background:var(--mark); padding:1px 5px; font-size:11.5px; font-family:ui-monospace,Consolas,monospace}
+  .status{font-family:ui-monospace,Consolas,monospace; font-size:11.5px; margin-left:auto}
+  .status.ok{color:var(--ok)} .status.bad{color:var(--err)} .status.wait{color:var(--ink3)}
+  ol.steps{list-style:none; margin:16px 0 0; padding:0; font-family:ui-monospace,Consolas,monospace; font-size:12.5px}
+  ol.steps li{
+    display:flex; gap:10px; align-items:baseline; padding:5px 0; color:var(--ink3);
+    border-bottom:1px dotted var(--rule);
+  }
+  ol.steps li:last-child{border-bottom:none}
+  ol.steps li .dot{width:8px; height:8px; border-radius:50%; background:var(--rule); flex:0 0 auto; transform:translateY(-1px)}
+  ol.steps li.active{color:var(--ink); font-weight:600}
+  ol.steps li.active .dot{background:var(--accent); animation:pulse 1s infinite}
+  ol.steps li.done{color:var(--ok)}
+  ol.steps li.done .dot{background:var(--ok)}
+  ol.steps li.fail{color:var(--err)}
+  ol.steps li.fail .dot{background:var(--err)}
+  @keyframes pulse{50%{opacity:.35}}
+  pre#log{
+    margin:14px 0 0; padding:12px 14px; background:#211f1c; color:#cfc9bc;
+    font-family:ui-monospace,Consolas,monospace; font-size:11.5px; line-height:1.65;
+    max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-all;
+  }
+  iframe#preview{
+    width:100%; height:620px; border:1px solid var(--rule); background:#fff; margin-top:14px;
+  }
+  .badge{
+    display:inline-block; font-family:ui-monospace,Consolas,monospace; font-size:11px;
+    padding:1px 7px; border:1px solid var(--rule); color:var(--ink3); margin-left:6px;
+  }
+  .divider{border:none; border-top:1px solid var(--rule); margin:18px 0}
+  details.adv{margin-top:16px; border:1px dashed var(--rule); padding:10px 14px; background:#fff}
+  details.adv summary{cursor:pointer; font-size:12.5px; color:var(--ink2); font-family:ui-monospace,Consolas,monospace}
+  details.adv[open] summary{margin-bottom:6px}
+  .challenge{
+    margin-top:14px; padding:14px 18px; border:1px solid var(--accent);
+    background:var(--mark); border-radius:2px;
+  }
+  .challenge .q{font-size:14px; color:var(--ink)}
+  .challenge b{font-family:ui-monospace,Consolas,monospace; font-size:15px; color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="kicker">视频攻略 · 一键转图文</div>
+    <h1>视频攻略 → 图文攻略</h1>
+    <p>自动切成「章节 → 步骤」，按清晰度、曝光、色彩挑出关键帧，看图写图注，最后合成一页可离线分发的 HTML。
+       取帧与排版在你的浏览器里完成，只有语音识别、看图、成文这三步调用你自己填的模型接口。</p>
+  </header>
+
+  <section class="card">
+    <h2><span class="n">1</span>配置</h2>
+    <div class="grid">
+      <label class="f">API Key
+        <input id="apiKey" type="password" placeholder="sk-...（DeepSeek 一个 key 通用）">
+        <span class="hint-inline">成文 / 看图 / 语音识别 都走这一个 key</span>
+        <span class="hint-inline privacy">🔒 只保存在本机浏览器，不会上传到任何服务器</span>
+      </label>
+      <label class="f">文本模型
+        <input id="llmModel" type="text" placeholder="deepseek-flash">
+      </label>
+      <label class="f">视觉模型
+        <input id="visModel" type="text" placeholder="deepseek-flash">
+        <span class="hint-inline">deepseek-flash 支持图像理解</span>
+      </label>
+    </div>
+
+    <details class="adv">
+      <summary>高级：单独指定各接口地址 / Key（留空则用上面的共用值）</summary>
+      <div class="grid" style="margin-top:12px">
+        <label class="f">接口根地址
+          <input id="apiUrl" type="text" placeholder="https://api.deepseek.com">
+          <span class="hint-inline">下面留空时都走这个地址</span>
+        </label>
+        <label class="f">识别切片长度（秒）
+          <input id="asrChunk" type="number" value="115" min="20" max="120">
+          <span class="hint-inline">DeepSeek ASR 单次上限 120 秒 / 8MiB</span>
+        </label>
+      </div>
+      <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:12px">
+        <input id="noAuth" type="checkbox" style="width:auto">
+        <span>后端不鉴权（自己部署时用，跳过解析服务的人机验证）</span>
+      </label>
+
+      <hr class="divider">
+      <div class="grid">
+        <label class="f">成文接口
+          <input id="llmUrl" type="text" placeholder="留空 = 根地址">
+        </label>
+        <label class="f">成文 Key
+          <input id="llmKey" type="password" placeholder="留空 = 上面的 Key">
+        </label>
+      </div>
+      <div class="grid" style="margin-top:10px">
+        <label class="f">视觉接口
+          <input id="visUrl" type="text" placeholder="留空 = 根地址">
+        </label>
+        <label class="f">视觉 Key
+          <input id="visKey" type="password" placeholder="留空 = 上面的 Key">
+        </label>
+      </div>
+      <div class="grid" style="margin-top:10px">
+        <label class="f">语音识别接口
+          <input id="asrUrl" type="text" placeholder="留空 = 按根地址自动判断">
+        </label>
+        <label class="f">语音识别 Key
+          <input id="asrKey" type="password" placeholder="留空 = 上面的 Key">
+        </label>
+      </div>
+      <p class="hint" style="margin-top:10px">
+        语音识别接口留空时：根地址是 DeepSeek 就用 <code>/v1/tools/asr</code>，
+        否则用 OpenAI 形式的 <code>/v1/audio/transcriptions</code>。
+      </p>
+    </details>
+
+    <div class="row" style="margin-top:14px">
+      <button class="ghost tiny" id="testLlm">测试成文</button>
+      <button class="ghost tiny" id="testVis">测试视觉</button>
+      <button class="ghost tiny" id="testAsr">测试识别</button>
+    </div>
+    <p class="hint">
+      配置自动保存在本机浏览器。浏览器直连要求接口允许跨域
+      （<code>Access-Control-Allow-Origin</code>），DeepSeek 官方接口支持。
+    </p>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">2</span>选择视频</h2>
+    <div class="row">
+      <input type="file" id="file" accept="video/*">
+      <span class="sep">或</span>
+      <input id="videoUrl" type="text" placeholder="https://b23.tv/xxxx 或任意视频页链接" style="flex:1; min-width:260px">
+      <button class="ghost" id="loadUrl">读取地址</button>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <label class="f">攻略标题
+        <input id="title" type="text" placeholder="选择视频后自动填入">
+        <span class="hint-inline">下载文件名 = 标题 + 图文攻略.html</span>
+      </label>
+      <label class="f">解析服务地址
+        <input id="resolverUrl" type="text" placeholder="http://localhost:18800">
+        <span class="hint-inline">B 站链接需要它（只取直链，视频直连 CDN）</span>
+      </label>
+    </div>
+
+    <div id="challengeBox" class="challenge" hidden>
+      <div class="q">🤖 人机验证：<b id="challengeQ"></b></div>
+      <div class="row" style="margin-top:8px">
+        <input id="challengeA" type="text" inputmode="numeric" placeholder="填写答案" style="width:140px">
+        <button id="challengeOk" class="ghost tiny">确定</button>
+        <span class="hint" style="margin:0">通过后 1 小时内不用再做</span>
+      </div>
+    </div>
+    <p class="hint" id="videoInfo">尚未选择视频。</p>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">3</span>生成</h2>
+    <div class="row">
+      <button id="go" disabled>开始生成</button>
+      <button class="ghost" id="cancel" disabled>停止</button>
+      <span class="hint" style="margin:0">候选帧上限 <input id="maxFrames" type="number" value="60" min="10" max="200" style="width:70px; display:inline-block"></span>
+      <span class="hint" style="margin:0">取图宽度 <input id="frameWidth" type="number" value="960" min="480" max="1600" style="width:80px; display:inline-block"></span>
+    </div>
+    <ol class="steps" id="steps">
+      <li data-k="audio"><span class="dot"></span><span>抽取音轨</span></li>
+      <li data-k="asr"><span class="dot"></span><span>语音转写</span></li>
+      <li data-k="frames"><span class="dot"></span><span>场景检测 + 取帧</span></li>
+      <li data-k="vision"><span class="dot"></span><span>视觉标注</span></li>
+      <li data-k="outline"><span class="dot"></span><span>结构化</span></li>
+      <li data-k="render"><span class="dot"></span><span>渲染输出</span></li>
+    </ol>
+    <pre id="log"></pre>
+  </section>
+
+  <section class="card" id="outCard" hidden>
+    <h2><span class="n">4</span>结果</h2>
+    <div class="row">
+      <button id="dl">下载 HTML</button>
+      <button class="ghost" id="open">新窗口打开</button>
+      <span class="hint" id="outInfo" style="margin:0"></span>
+    </div>
+    <iframe id="preview" sandbox="allow-same-origin"></iframe>
+  </section>
+</div>
+
+<script>
+"use strict";
+
+/* ---------- 小工具 ---------- */
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const state = {
+  file: null,
+  objectUrl: "",
+  videoEl: null,
+  duration: 0,
+  vw: 0,
+  vh: 0,
+  title: "",
+  segments: [],      // [{i,start,end,text}]
+  frames: [],        // [{id,t,dataUrl,score,desc}]
+  storyboard: null,
+  guideHtml: "",
+  aborted: false,
+  abort: null,
+};
+
+function log(msg, cls) {
+  const el = $("log");
+  const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  el.textContent += `[${t}] ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+  if (cls) console.log(msg);
+}
+
+function setStep(key, status) {
+  const li = document.querySelector(`#steps li[data-k="${key}"]`);
+  if (!li) return;
+  li.classList.remove("active", "done", "fail");
+  if (status) li.classList.add(status);
+}
+
+function resetSteps() {
+  document.querySelectorAll("#steps li").forEach((li) => {
+    li.classList.remove("active", "done", "fail");
+  });
+}
+
+function fmtTime(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = h ? String(m).padStart(2, "0") : String(m);
+  return (h ? h + ":" : "") + mm + ":" + String(s).padStart(2, "0");
+}
+
+function sanitizeName(name) {
+  return (name || "视频")
+    .replace(/[\\/:*?"<>|\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60) || "视频";
+}
+
+function checkAbort() {
+  if (state.aborted) throw new Error("__ABORTED__");
+}
+
+/* ---------- 配置持久化 ---------- */
+const CFG_KEYS = ["apiKey", "apiUrl", "llmModel", "visModel", "asrChunk", "resolverUrl", "noAuth",
+                  "llmUrl", "llmKey", "visUrl", "visKey", "asrUrl", "asrKey"];
+const CFG_DEFAULTS = {
+  apiKey: "",
+  apiUrl: "https://api.deepseek.com",
+  llmModel: "deepseek-flash",
+  visModel: "deepseek-flash",
+  asrChunk: "115",
+  resolverUrl: "",
+  noAuth: "",
+  // 高级项：留空则回退到上面的共用值
+  llmUrl: "",
+  llmKey: "",
+  visUrl: "",
+  visKey: "",
+  asrUrl: "",
+  asrKey: "",
+};
+
+function loadCfg() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem("vg2doc.cfg") || "{}");
+  } catch (e) {}
+  CFG_KEYS.forEach((k) => {
+    $(k).value = saved[k] !== undefined ? saved[k] : CFG_DEFAULTS[k] || "";
+  });
+  // 从服务器打开时，默认就用当前源当解析服务（同源，免跨域）
+  const loc = typeof location !== "undefined" ? location : null;
+  const httpOrigin = loc && /^https?:$/.test(loc.protocol) ? loc.origin : "";
+  if (httpOrigin && !saved.resolverUrl) {
+    $("resolverUrl").value = httpOrigin;
+  }
+}
+
+function saveCfg() {
+  const obj = {};
+  CFG_KEYS.forEach((k) => (obj[k] = $(k).value.trim()));
+  try {
+    localStorage.setItem("vg2doc.cfg", JSON.stringify(obj));
+  } catch (e) {}
+}
+
+function cfg() {
+  const pick = (id) => ($(id) ? $(id).value.trim() : "");
+  const base = (pick("apiUrl") || CFG_DEFAULTS.apiUrl).replace(/\/+$/, "");
+  const shared = pick("apiKey");
+  const isDeepSeek = /(^|\.)deepseek\.com/i.test(base);
+  // 语音识别接口留空时按根地址自动判断，省得用户自己拼路径
+  const asrUrl = pick("asrUrl") ||
+    (isDeepSeek ? base + "/v1/tools/asr"
+                : base.replace(/\/v1$/, "") + "/v1/audio/transcriptions");
+  return {
+    base,
+    isDeepSeek,
+    apiKey: shared,
+    llmUrl: (pick("llmUrl") || base).replace(/\/+$/, ""),
+    llmKey: pick("llmKey") || shared,
+    visUrl: (pick("visUrl") || base).replace(/\/+$/, ""),
+    visKey: pick("visKey") || shared,
+    asrUrl,
+    asrKey: pick("asrKey") || shared,
+    llmModel: pick("llmModel") || CFG_DEFAULTS.llmModel,
+    visModel: pick("visModel") || CFG_DEFAULTS.visModel,
+    asrChunk: Math.max(20, Math.min(120, parseInt(pick("asrChunk"), 10) || 115)),
+    resolverUrl: pick("resolverUrl").replace(/\/+$/, ""),
+    noAuth: !!($("noAuth") && $("noAuth").checked),
+  };
+}
+
+function chatUrl(base) {
+  if (!base) return "";
+  if (/\/chat\/completions$/.test(base)) return base;
+  return base + "/chat/completions";
+}
+
+/* DeepSeek 默认开思考模式，结构化/看图这类抽取任务纯属浪费 token，
+   显式关掉。换别家接口时不带这个参数，免得对方 400。 */
+function thinkingOff(base) {
+  return /(^|\.)deepseek\.com/i.test(base || "") ? { thinking: { type: "disabled" } } : {};
+}
+
+/* ---------- 带超时的 JSON 请求 ---------- */
+async function postJson(url, body, key, opts) {
+  opts = opts || {};
+  const headers = { "Content-Type": "application/json" };
+  if (key) headers["Authorization"] = "Bearer " + key;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout || 300000);
+  try {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) {
+      const t = await resp.text().catch(() => "");
+      throw new Error(`HTTP ${resp.status} ${t.slice(0, 300)}`);
+    }
+    return await resp.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getJson(url, opts) {
+  opts = opts || {};
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout || 120000);
+  try {
+    const resp = await fetch(url, { method: "GET", headers: opts.headers || {}, signal: ctrl.signal });
+    if (!resp.ok) {
+      const t = await resp.text().catch(() => "");
+      const err = new Error(`HTTP ${resp.status} ${t.slice(0, 300)}`);
+      err.status = resp.status;
+      throw err;
+    }
+    return await resp.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ---------- 人机验证换令牌 ----------
+   后端 1 小时有效期；勾了「后端不鉴权」就完全跳过。 */
+let TOKEN = { value: "", exp: 0 };
+
+function loadToken() {
+  try {
+    const t = JSON.parse(localStorage.getItem("vg2doc.token") || "{}");
+    if (t.value && t.exp > Date.now()) TOKEN = t;
+  } catch (e) {}
+}
+
+function saveToken(tok, expiresIn) {
+  TOKEN = { value: tok, exp: Date.now() + expiresIn * 1000 - 60000 };
+  try { localStorage.setItem("vg2doc.token", JSON.stringify(TOKEN)); } catch (e) {}
+}
+
+function clearToken() {
+  TOKEN = { value: "", exp: 0 };
+  try { localStorage.removeItem("vg2doc.token"); } catch (e) {}
+}
+
+/* 弹出一个内联输入框让用户回答算题，返回 Promise<string> */
+function askChallenge(question) {
+  return new Promise((resolve) => {
+    const box = $("challengeBox");
+    $("challengeQ").textContent = question;
+    $("challengeA").value = "";
+    box.hidden = false;
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    $("challengeA").focus();
+    const done = () => {
+      const v = $("challengeA").value.trim();
+      if (!v) { $("challengeA").focus(); return; }
+      cleanup();
+      resolve(v);
+    };
+    const cleanup = () => {
+      box.hidden = true;
+      $("challengeOk").removeEventListener("click", done);
+      $("challengeA").removeEventListener("keydown", onKey);
+    };
+    const onKey = (e) => { if (e.key === "Enter") done(); };
+    $("challengeOk").addEventListener("click", done);
+    $("challengeA").addEventListener("keydown", onKey);
+  });
+}
+
+/* 拿一张有效令牌；noAuth 或已缓存有效时直接返回 */
+async function ensureToken(force) {
+  const c = cfg();
+  if (c.noAuth) return "";
+  if (!force && TOKEN.value && TOKEN.exp > Date.now()) return TOKEN.value;
+
+  const ch = await getJson(c.resolverUrl + "/challenge", { timeout: 30000 });
+  log("人机验证：" + ch.question);
+  const answer = await askChallenge(ch.question);
+  const r = await postJson(c.resolverUrl + "/token", { id: ch.id, answer }, null, { timeout: 30000 });
+  if (!r || !r.token) throw new Error("验证没通过：" + ((r && r.error) || "无返回"));
+  saveToken(r.token, r.expires_in || 3600);
+  log("验证通过，令牌 1 小时内有效");
+  return r.token;
+}
+
+/* 调解析服务并带上令牌；遇到 401（过期/被清）就重新验证一次 */
+async function resolverGet(path) {
+  const c = cfg();
+  const url = c.resolverUrl + path;
+  const call = async (force) => {
+    const tok = await ensureToken(force);
+    const headers = tok ? { Authorization: "Bearer " + tok } : {};
+    return await getJson(url, { timeout: 120000, headers });
+  };
+  try {
+    return await call(false);
+  } catch (err) {
+    if (err.status === 401) {
+      clearToken();
+      log("令牌失效，重新验证…");
+      return await call(true);
+    }
+    throw err;
+  }
+}
+
+function explainFetchError(err) {
+  const m = String(err && err.message ? err.message : err);
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) {
+    return m + "（多半是接口不允许跨域，或被浏览器拦截；检查 CORS 或换中转地址）";
+  }
+  return m;
+}
+
+/* ---------- 视频载入 ---------- */
+function ensureVideoEl() {
+  if (state.videoEl) return state.videoEl;
+  const v = document.createElement("video");
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = "auto";
+  v.crossOrigin = "anonymous";
+  v.style.display = "none";
+  document.body.appendChild(v);
+  state.videoEl = v;
+  return v;
+}
+
+function waitEvent(el, name, timeout) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const on = () => {
+      if (done) return;
+      done = true;
+      el.removeEventListener(name, on);
+      el.removeEventListener("error", onErr);
+      resolve();
+    };
+    const onErr = () => {
+      if (done) return;
+      done = true;
+      el.removeEventListener(name, on);
+      el.removeEventListener("error", onErr);
+      reject(new Error("视频解码失败：" + (el.error ? el.error.message : "未知原因")));
+    };
+    el.addEventListener(name, on, { once: true });
+    el.addEventListener("error", onErr, { once: true });
+    if (timeout) setTimeout(() => { if (!done) { done = true; reject(new Error("等待 " + name + " 超时")); } }, timeout);
+  });
+}
+
+async function attachVideo(src, fallbackTitle) {
+  const v = ensureVideoEl();
+  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+  state.objectUrl = src;
+  v.src = src;
+  await waitEvent(v, "loadedmetadata", 60000);
+
+  // 有些容器能读出时长，但解码器出不了帧（典型是 HEVC/H.265）：
+  // 表现为 videoWidth=0、currentTime 永远停在 0。必须早点报清楚，
+  // 否则后面会静默产出「一张全黑图」的攻略。
+  if (!v.videoWidth) {
+    const hevc = v.canPlayType('video/mp4; codecs="hvc1"') || v.canPlayType('video/mp4; codecs="hev1"');
+    const why = hevc
+      ? "这个视频是 HEVC/H.265，当前浏览器能识别但不一定能解码"
+      : "这个视频的编码浏览器不支持（常见是 HEVC/H.265，Chromium 内核不带它的解码器）";
+    throw new Error(
+      why + "。请换成 H.264（AVC）版本的视频，或改用命令行版 vg2doc（ffmpeg 能解 HEVC）。"
+    );
+  }
+  try {
+    await waitEvent(v, "loadeddata", 20000);
+  } catch (e) {
+    throw new Error("视频无法解码出画面（loadeddata 超时），请换 H.264 版本或使用命令行版。");
+  }
+
+  state.duration = v.duration || 0;
+  state.vw = v.videoWidth || 0;
+  state.vh = v.videoHeight || 0;
+  state.title = sanitizeName(fallbackTitle);
+  $("title").value = state.title;
+  $("videoInfo").textContent =
+    `已载入：${state.title} · 时长 ${fmtTime(state.duration)} · 分辨率 ${state.vw}×${state.vh}` +
+    (state.duration > 3600 ? " · 超过 1 小时，音轨解码可能吃内存" : "");
+  $("go").disabled = false;
+  log(`载入视频：${state.title}（${fmtTime(state.duration)}，${state.vw}×${state.vh}）`);
+}
+
+$("file").addEventListener("change", async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  state.file = f;
+  const name = f.name.replace(/\.[^.]+$/, "");
+  try {
+    await attachVideo(URL.createObjectURL(f), name);
+  } catch (err) {
+    log("载入失败：" + explainFetchError(err));
+  }
+});
+
+/* 通过解析服务把「视频页链接」变成可下载的媒体地址。
+   代理只回一个 2KB 的 JSON（直链），视频由浏览器直连 B 站 CDN
+   （CDN 带 Access-Control-Allow-Origin: *，所以能跨域拉流）。 */
+async function resolveViaService(pageUrl) {
+  const c = cfg();
+  const base = c.resolverUrl;
+  if (!base) return null;
+
+  log("请求直链（代理只传 JSON，视频直连 CDN）…");
+  const r = await resolverGet("/bili?url=" + encodeURIComponent(pageUrl));
+  if (!r || r.code !== 0 || !r.url) {
+    throw new Error("取直链失败：" + ((r && (r.error || r.code)) || "无返回"));
+  }
+  return { mediaUrl: r.url, bvid: r.bvid, pageUrl, title: r.title, duration: r.duration || 0 };
+}
+
+/* 重新取一条全新签名的直链（B 站 CDN 对同一签名 URL 有频率限制，换新的就绕开了） */
+async function refreshLink(pageUrl) {
+  const r = await resolverGet(`/bili?fresh=1&url=${encodeURIComponent(pageUrl)}`);
+  if (!r || r.code !== 0 || !r.url) throw new Error("重新取直链失败");
+  return r.url;
+}
+
+/* 下载媒体：始终直连 CDN，服务器不转发任何视频字节。
+   B 站对同一个签名 URL 有频率限制，被 403/429 时换一条新签名直链重试。 */
+async function downloadMedia(resolved) {
+  let url = resolved.mediaUrl;
+  let lastErr = "";
+
+  for (let round = 0; round < 3; round++) {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) return await resp.blob();
+      lastErr = "HTTP " + resp.status;
+      if (![403, 429, 500, 502, 503, 504].includes(resp.status)) break;
+    } catch (err) {
+      lastErr = err.message;
+    }
+    if (round < 2) {
+      log(`  直连失败（${lastErr}），换一条新直链重试…`);
+      try {
+        url = await refreshLink(resolved.pageUrl);
+      } catch (e) {
+        log("  " + e.message);
+        break;
+      }
+      await sleep(1000);
+    }
+  }
+
+  throw new Error(
+    `直连 CDN 失败（${lastErr}）。B 站对同一链接有频率限制，等几十秒再点一次通常就好。`
+  );
+}
+
+$("loadUrl").addEventListener("click", async () => {
+  const url = $("videoUrl").value.trim();
+  if (!url) return;
+  const btn = $("loadUrl");
+  btn.disabled = true;
+  log("读取地址：" + url);
+  try {
+    const resolved = await resolveViaService(url);
+    let blob, title;
+    if (resolved) {
+      log("下载媒体流…");
+      blob = await downloadMedia(resolved);
+      title = resolved.title;
+    } else {
+      log("未配置解析服务，尝试直接读取（仅限允许跨域的直链）…");
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      blob = await resp.blob();
+      title = decodeURIComponent((url.split("?")[0].split("/").pop() || "视频")).replace(/\.[^.]+$/, "");
+    }
+    state.file = new File([blob], (title || "video") + ".mp4", { type: blob.type || "video/mp4" });
+    await attachVideo(URL.createObjectURL(blob), title || "视频");
+    log(`已就绪：${(blob.size / 1048576).toFixed(1)}MB`);
+  } catch (err) {
+    log("地址读取失败：" + explainFetchError(err));
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ---------- 抽取音轨：解码 → 重采样 16k 单声道 → WAV ---------- */
+async function extractAudio() {
+  const file = state.file;
+  if (!file) throw new Error("没有视频文件");
+  log("解码音轨（大文件会慢一点）…");
+  const buf = await file.arrayBuffer();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ac = new AC();
+  let decoded;
+  try {
+    decoded = await ac.decodeAudioData(buf);
+  } finally {
+    if (ac.close) ac.close();
+  }
+  const rate = 16000;
+  const length = Math.ceil(decoded.duration * rate);
+  const off = new OfflineAudioContext(1, length, rate);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const rendered = await off.startRendering();
+  const samples = rendered.getChannelData(0);
+  log(`音轨就绪：${fmtTime(decoded.duration)} → ${rate}Hz 单声道`);
+  return { blob: encodeWav(samples, rate), duration: decoded.duration, samples, rate };
+}
+
+function encodeWav(samples, rate) {
+  const len = samples.length;
+  const buf = new ArrayBuffer(44 + len * 2);
+  const v = new DataView(buf);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, "RIFF"); v.setUint32(4, 36 + len * 2, true); ws(8, "WAVE"); ws(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, "data"); v.setUint32(40, len * 2, true);
+  let o = 44;
+  for (let i = 0; i < len; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    o += 2;
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+/* ---------- 转写 ----------
+   DeepSeek ASR（/v1/tools/asr）一次只吃 120 秒、8MiB，且只返回整段文本、没有时间戳。
+   所以按 chunk 切开分别识别，再用「片段起止时间 + 按字数均分」还原时间轴；
+   返回的文本本身已带标点、是简体，不需要额外处理。
+   如果换回 OpenAI 兼容的 /audio/transcriptions（有 segments），也走同一条路。 */
+async function transcribe(audio) {
+  const c = cfg();
+  if (!c.asrKey) throw new Error("还没填 API Key");
+
+  const isOpenAIForm = /\/audio\/transcriptions$/.test(c.asrUrl);
+  if (isOpenAIForm) return transcribeOpenAI(audio, c);
+
+  const samples = audio.samples;
+  const rate = audio.rate;
+  const total = samples.length / rate;
+  const chunkSec = c.asrChunk;
+  const chunks = [];
+  for (let t = 0; t < total; t += chunkSec) {
+    chunks.push({ start: t, end: Math.min(total, t + chunkSec) });
+  }
+  log(`语音识别：${total.toFixed(0)}s，切成 ${chunks.length} 段（每段 ≤${chunkSec}s）`);
+
+  const segs = [];
+  for (let i = 0; i < chunks.length; i++) {
+    checkAbort();
+    const { start, end } = chunks[i];
+    const from = Math.floor(start * rate);
+    const to = Math.min(samples.length, Math.floor(end * rate));
+    const slice = samples.subarray(from, to);
+    const wav = encodeWav(slice, rate);
+
+    let text = "";
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const fd = new FormData();
+        fd.append("file", wav, "chunk.wav");
+        const resp = await fetch(c.asrUrl, {
+          method: "POST",
+          headers: { Authorization: "Bearer " + c.asrKey },
+          body: fd,
+        });
+        if (!resp.ok) {
+          const body = await resp.text().catch(() => "");
+          throw new Error(`HTTP ${resp.status} ${body.slice(0, 160)}`);
+        }
+        const data = await resp.json();
+        text = String(data.text || "").trim();
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 3) {
+          log(`  第 ${i + 1} 段失败（${err.message}），${attempt} 秒后重试…`);
+          await sleep(1000 * attempt);
+        }
+      }
+    }
+    if (lastErr) throw new Error(`第 ${i + 1} 段识别失败：${lastErr.message}`);
+
+    if (text) segs.push(...splitByPunct(text, start, end));
+    log(`  识别 ${i + 1}/${chunks.length}  ${start.toFixed(0)}-${end.toFixed(0)}s  ${text.slice(0, 30)}`);
+  }
+
+  if (!segs.length) throw new Error("语音识别没有返回内容");
+  log(`识别完成：${segs.length} 句`);
+  return mergeSegments(segs);
+}
+
+/* 把一段没有时间戳的文本按标点切成句子，并在 [start,end] 内按字数分配时间 */
+function splitByPunct(text, start, end) {
+  const parts = String(text)
+    .replace(/\s+/g, "")
+    .split(/(?<=[。！？!?；;])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!parts.length) return [];
+  const totalChars = parts.reduce((a, b) => a + b.length, 0) || 1;
+  const span = Math.max(0.5, end - start);
+  let t = start;
+  return parts.map((p) => {
+    const dur = (p.length / totalChars) * span;
+    const seg = { start: t, end: t + dur, text: p };
+    t += dur;
+    return seg;
+  });
+}
+
+/* OpenAI 兼容的 /audio/transcriptions（带 segments 时间戳） */
+async function transcribeOpenAI(audio, c) {
+  const fd = new FormData();
+  fd.append("file", audio.blob, "audio.wav");
+  fd.append("model", "whisper-1");
+  fd.append("language", "zh");
+  fd.append("response_format", "verbose_json");
+  log("调用语音识别：" + c.asrUrl);
+  const resp = await fetch(c.asrUrl, {
+    method: "POST",
+    headers: c.asrKey ? { Authorization: "Bearer " + c.asrKey } : {},
+    body: fd,
+  });
+  if (!resp.ok) {
+    const t = await resp.text().catch(() => "");
+    throw new Error(`语音识别失败 HTTP ${resp.status} ${t.slice(0, 200)}`);
+  }
+  const data = await resp.json();
+  const raw = Array.isArray(data.segments) ? data.segments : null;
+  if (!raw || !raw.length) {
+    if (data.text) return splitByPunct(data.text, 0, state.duration);
+    throw new Error("语音识别没有返回可用内容");
+  }
+  return mergeSegments(
+    raw
+      .map((s) => ({ start: Number(s.start || 0), end: Number(s.end || s.start || 0), text: String(s.text || "").trim() }))
+      .filter((s) => s.text)
+  );
+}
+
+function mergeSegments(segs, maxChars, maxGap, maxDur) {
+  maxChars = maxChars || 50; maxGap = maxGap || 1.2; maxDur = maxDur || 14;
+  const out = [];
+  let cur = null;
+  for (const s of segs) {
+    if (!cur) { cur = { ...s }; continue; }
+    const gap = s.start - cur.end;
+    const joined = cur.text.length + s.text.length;
+    const ends = /[。！？!?；;…]$/.test(cur.text);
+    const tooLong = cur.end - cur.start >= maxDur;
+    if (gap > maxGap || joined > maxChars || ends || tooLong) {
+      out.push(cur); cur = { ...s };
+    } else {
+      cur.text += s.text;
+      cur.end = s.end;
+    }
+  }
+  if (cur) out.push(cur);
+  return out.map((s, i) => ({ i, start: s.start, end: s.end, text: s.text }));
+}
+
+function splitPlainText(text, duration) {
+  const parts = String(text)
+    .split(/\n+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const lines = parts.length > 1 ? parts : String(text).split(/(?<=[。！？!?])/).map((x) => x.trim()).filter(Boolean);
+  const total = lines.reduce((a, b) => a + b.length, 0) || 1;
+  let t = 0;
+  const segs = lines.map((line) => {
+    const span = (line.length / total) * duration;
+    const seg = { start: t, end: t + span, text: line };
+    t += span;
+    return seg;
+  });
+  return segs.map((s, i) => ({ i, start: s.start, end: s.end, text: s.text }));
+}
+/* ---------- 取帧：场景差分 + 均匀采样 ---------- */
+function seekTo(v, t) {
+  return new Promise((resolve, reject) => {
+    const on = () => { v.removeEventListener("seeked", on); resolve(); };
+    v.addEventListener("seeked", on, { once: true });
+    const timer = setTimeout(() => { v.removeEventListener("seeked", on); reject(new Error("跳转超时 @" + t.toFixed(1) + "s")); }, 15000);
+    v.addEventListener("seeked", () => clearTimeout(timer), { once: true });
+    v.currentTime = Math.min(Math.max(0, t), Math.max(0, state.duration - 0.05));
+  });
+}
+
+function newCanvas(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  return c;
+}
+
+function grayFrom(canvas) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const { width: w, height: h } = canvas;
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const g = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+    g[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  }
+  return { g, w, h, data: d };
+}
+
+function meanAbsDiff(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+  return s / a.length;
+}
+
+function scoreFrame(canvas) {
+  const { g, w, h, data } = grayFrom(canvas);
+  let mean = 0;
+  for (let i = 0; i < g.length; i++) mean += g[i];
+  mean /= g.length;
+  let varr = 0;
+  for (let i = 0; i < g.length; i++) { const d = g[i] - mean; varr += d * d; }
+  const std = Math.sqrt(varr / g.length);
+
+  // 拉普拉斯方差近似（清晰度）
+  let lap = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+      lap += v * v; n++;
+    }
+  }
+  const sharp = lap / Math.max(1, n);
+
+  // 色彩丰富度（压标题卡）
+  let satSum = 0, satSq = 0, cnt = 0;
+  for (let i = 0; i < data.length; i += 4 * 7) {
+    const r = data[i], gg = data[i + 1], b = data[i + 2];
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    const s = mx === 0 ? 0 : (mx - mn) / mx * 255;
+    satSum += s; satSq += s * s; cnt++;
+  }
+  const satMean = satSum / cnt;
+  const satStd = Math.sqrt(Math.max(0, satSq / cnt - satMean * satMean));
+
+  let exposure = 1;
+  if (mean < 20 || mean > 240) exposure = 0.15;
+  else if (mean < 40 || mean > 220) exposure = 0.6;
+  if (std < 6) exposure *= 0.2;
+
+  let richness = 0.35 + 0.65 * Math.min(1, satStd / 45);
+  if (satMean < 12) richness *= 0.55;
+
+  const score = Math.pow(sharp, 0.7) * exposure * richness;
+
+  // aHash 8x8（只看结构）
+  const small = newCanvas(8, 8);
+  small.getContext("2d").drawImage(canvas, 0, 0, 8, 8);
+  const sg = grayFrom(small).g;
+  let avg = 0;
+  for (let i = 0; i < 64; i++) avg += sg[i];
+  avg /= 64;
+  let h1 = 0, h2 = 0;
+  for (let i = 0; i < 64; i++) {
+    const bit = sg[i] > avg ? 1 : 0;
+    if (i < 32) h1 = (h1 << 1) | bit; else h2 = (h2 << 1) | bit;
+  }
+
+  // 4×4 平均色：光看结构会把「背景没变、只是弹出道具提示」的帧当成重复，
+  // 而那恰恰是攻略最需要的画面，所以去重要求结构和颜色同时接近。
+  const GW = 4, GH = 4;
+  const acc = new Float64Array(GW * GH * 3);
+  const cntCell = new Float64Array(GW * GH);
+  for (let y = 0; y < h; y += 2) {
+    const gy = Math.min(GH - 1, Math.floor((y / h) * GH));
+    for (let x = 0; x < w; x += 2) {
+      const gx = Math.min(GW - 1, Math.floor((x / w) * GW));
+      const i = (y * w + x) * 4;
+      const c = gy * GW + gx;
+      acc[c * 3] += data[i];
+      acc[c * 3 + 1] += data[i + 1];
+      acc[c * 3 + 2] += data[i + 2];
+      cntCell[c]++;
+    }
+  }
+  const sig = new Uint8Array(GW * GH * 3);
+  for (let c = 0; c < GW * GH; c++) {
+    const n = Math.max(1, cntCell[c]);
+    sig[c * 3] = acc[c * 3] / n;
+    sig[c * 3 + 1] = acc[c * 3 + 1] / n;
+    sig[c * 3 + 2] = acc[c * 3 + 2] / n;
+  }
+
+  return { score, hash: [h1 >>> 0, h2 >>> 0], sig, brightness: mean };
+}
+
+function colorDist(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+  return s / a.length;
+}
+
+function hamming(a, b) {
+  let x = (a[0] ^ b[0]) >>> 0, y = (a[1] ^ b[1]) >>> 0;
+  let d = 0;
+  while (x) { d += x & 1; x >>>= 1; }
+  while (y) { d += y & 1; y >>>= 1; }
+  return d;
+}
+
+async function buildFrames() {
+  const v = state.videoEl;
+  const width = Math.max(480, Math.min(1600, parseInt($("frameWidth").value, 10) || 960));
+  const maxFrames = Math.max(10, Math.min(200, parseInt($("maxFrames").value, 10) || 60));
+  const dur = state.duration;
+
+  const probe = newCanvas(192, 108);
+  const pctx = probe.getContext("2d", { willReadFrequently: true });
+  const step = 1.5;
+  const cuts = [];
+  let prevGray = null;
+  let scanned = 0;
+
+  for (let t = 0.5; t < dur - 0.3; t += step) {
+    checkAbort();
+    await seekTo(v, t);
+    pctx.drawImage(v, 0, 0, probe.width, probe.height);
+    const { g } = grayFrom(probe);
+    if (prevGray) {
+      const d = meanAbsDiff(g, prevGray);
+      if (d > 18) cuts.push({ t, d });
+    }
+    prevGray = g;
+    scanned++;
+    if (scanned % 20 === 0) log(`  扫描 ${t.toFixed(0)}s / ${dur.toFixed(0)}s，已发现 ${cuts.length} 个切换点`);
+  }
+  log(`场景检测完成：${scanned} 个采样点，${cuts.length} 个切换点`);
+
+  const times = new Set();
+  cuts.forEach((c) => times.add(Math.round((c.t + 0.7) * 10) / 10));
+  for (let t = 2; t < dur - 1; t += Math.max(4, dur / 40)) times.add(Math.round(t * 10) / 10);
+
+  let cand = [...times].filter((t) => t > 0.2 && t < dur - 0.2).sort((a, b) => a - b);
+  const limit = maxFrames * 3;
+  if (cand.length > limit) {
+    const stride = cand.length / limit;
+    cand = Array.from({ length: limit }, (_, i) => cand[Math.floor(i * stride)]);
+  }
+  log(`候选帧 ${cand.length} 个，开始抽取（宽度 ${width}px）…`);
+
+  const frames = [];
+  for (let i = 0; i < cand.length; i++) {
+    checkAbort();
+    const t = cand[i];
+    await seekTo(v, t);
+    const h = Math.max(2, Math.round(width * (state.vh / state.vw || 0.5625)));
+    const c = newCanvas(width, h);
+    c.getContext("2d").drawImage(v, 0, 0, width, h);
+    const s = scoreFrame(c);
+    frames.push({
+      id: String(i).padStart(4, "0"),
+      t,
+      score: s.score,
+      hash: s.hash,
+      sig: s.sig,
+      dataUrl: c.toDataURL("image/jpeg", 0.85),
+    });
+    if ((i + 1) % 20 === 0) log(`  抽取 ${i + 1}/${cand.length}`);
+  }
+
+  // 按分数去重：结构和颜色都接近才算重复
+  frames.sort((a, b) => b.score - a.score);
+  const kept = [];
+  for (const f of frames) {
+    let dup = false;
+    for (const k of kept) {
+      if (Math.abs(k.t - f.t) < 1.2) { dup = true; break; }
+      if (hamming(k.hash, f.hash) <= 4 && colorDist(k.sig, f.sig) <= 14) { dup = true; break; }
+    }
+    if (!dup) kept.push(f);
+    if (kept.length >= maxFrames) break;
+  }
+  kept.sort((a, b) => a.t - b.t);
+  kept.forEach((f, i) => (f.id = String(i).padStart(4, "0")));
+  log(`保留 ${kept.length} 帧`);
+  return kept;
+}
+
+/* ---------- 视觉标注 ---------- */
+async function describeFrames(frames) {
+  const c = cfg();
+  if (!c.visModel) { log("未配置视觉模型，跳过看图。"); return frames; }
+  const url = chatUrl(c.visUrl);
+  const prompt =
+    "这是一张游戏实机截图。只描述你直接看到的内容，不要推测剧情或攻略步骤。" +
+    "用一句中文回答，尽量包含：所在场景、角色朝向或动作、画面里可见的交互物/敌人/道具，" +
+    "以及任何显示出来的文字（道具名、地名、按键提示）。看不清就说得笼统些，不要编造。";
+
+  let done = 0;
+  const t0 = performance.now();
+  for (const f of frames) {
+    checkAbort();
+    try {
+      const resp = await postJson(url, {
+        model: c.visModel,
+        stream: false,
+        max_tokens: 300,
+        ...thinkingOff(c.visUrl),
+        messages: [{
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: f.dataUrl, detail: "low" } },
+            { type: "text", text: prompt },
+          ],
+        }],
+      }, c.visKey, { timeout: 120000 });
+      f.desc = cleanDesc(resp.choices[0].message.content || "");
+      done++;
+    } catch (err) {
+      if (String(err).includes("__ABORTED__")) throw err;
+      f.desc = "";
+      log(`  帧 ${f.id} 描述失败：${explainFetchError(err)}`);
+      if (done === 0) { log("视觉接口不可用，全部退回按解说词生成图注。"); break; }
+    }
+    if ((done + 1) % 15 === 0) log(`  已标注 ${done}/${frames.length}`);
+  }
+  const dt = (performance.now() - t0) / 1000;
+  log(`视觉标注完成 ${done}/${frames.length}，用时 ${dt.toFixed(0)}s`);
+  return frames;
+}
+
+function cleanDesc(text) {
+  let s = String(text || "").trim();
+  s = s.replace(/[^，。；]*?(bilibili|biliBili|水印|up\s*主)[^，。；]*[，。；]?/gi, "");
+  s = s.replace(/^(这是|这是一张)[^，。]*[，。]/, "");
+  s = s.replace(/[，。；]{2,}/g, "，");
+  return s.replace(/^[，。；\s]+|[，。；\s]+$/g, "");
+}
+
+/* ---------- 结构化 ---------- */
+const SYSTEM_PROMPT =
+  "你是一位老派游戏攻略编辑，擅长把视频解说整理成纸质杂志风格的图文攻略。\n" +
+  "你的读者想「照着做就能通关」，所以要具体、可执行、按顺序来。\n\n" +
+  "规则：\n" +
+  "1. 只依据给定的解说文字，不要编造解说里没有的机制、数值或结论。\n" +
+  "2. 按「章节 → 步骤」两级组织。章节是一段连续的游玩目标。\n" +
+  "3. 一步只讲一个动作或一个岔路口，不要把好几个动作塞进同一步。\n" +
+  "4. 每个步骤以一句祈使句开头，必要时补充 0-3 条要点。\n" +
+  "5. 每个步骤必须给出 seg：该步骤开始处的解说段落编号（整数）。\n" +
+  "6. 时间上不能倒退：同一章内 seg 必须递增。\n" +
+  "7. 只输出 JSON，不要解释，也不要代码块标记。";
+
+function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps) {
+  return (
+    `下面是视频《${title}》的解说稿，每行格式为 \`[段落号] 时间 内容\`。\n` +
+    `总时长 ${Math.floor(duration / 60)} 分 ${Math.round(duration % 60)} 秒。` +
+    `**这一段最多只输出 ${maxSteps} 个步骤**，宁可粗一点也不要超。\n\n` +
+    transcriptText + "\n" + framesText + "\n" +
+    "请输出 JSON：\n" +
+    '{\n  "chapters": [\n    {\n      "title": "章节标题（不超过 14 字）",\n' +
+    '      "summary": "一句话说明这一章要达成什么",\n      "steps": [\n        {\n' +
+    '          "seg": 12,\n          "text": "步骤正文，一到两句话，祈使句开头",\n' +
+    '          "bullets": ["可选要点，没有就给空数组"],\n' +
+    '          "caption": "这一步骤配图的图注，不超过 24 字，必须描述画面里真实可见的东西",\n' +
+    '          "figure": "F0012（从候选截图里选，时间必须落在本步范围内；没有合适的就填 null）"\n' +
+    "        }\n      ]\n    }\n  ]\n}"
+  );
+}
+
+function framesBlock(frames, lo, hi) {
+  const win = frames.filter((f) => f.desc && f.t >= lo - 2 && f.t <= hi + 2);
+  if (!win.length) return "";
+  const lines = win.map((f) => `[F${f.id}] ${f.t.toFixed(0)}s ${f.desc}`).join("\n");
+  return (
+    "\n可用截图（格式 `[帧号] 时间 画面里有什么`）。请为每个步骤选一张最能说明它的图，" +
+    "图注必须依据这张图的实际画面来写，不要照抄解说：\n\n" + lines + "\n"
+  );
+}
+
+function extractJson(text) {
+  let s = String(text || "").trim();
+  s = s.replace(/^```[a-zA-Z]*\s*/, "").replace(/\s*```$/, "");
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b < 0) throw new Error("模型没有返回 JSON");
+  return JSON.parse(s.slice(a, b + 1));
+}
+
+async function callLlm(user) {
+  const c = cfg();
+  if (!c.llmKey) throw new Error("未配置 API Key");
+  const url = chatUrl(c.llmUrl);
+  const resp = await postJson(url, {
+    model: c.llmModel,
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: user },
+    ],
+    // 结构化是纯抽取任务，关掉思考：DeepSeek 默认开思考，
+    // 实测思考 token 能占到输出的八成，纯浪费。
+    ...thinkingOff(c.llmUrl),
+    response_format: { type: "json_object" },
+    max_tokens: 8000,
+  }, c.llmKey, { timeout: 300000 });
+  const choice = resp.choices[0];
+  if (choice.finish_reason === "length") throw new Error("输出被截断");
+  const content = choice.message.content || "";
+  if (!content.trim()) throw new Error("模型返回了空内容");
+  return extractJson(content);
+}
+
+async function buildOutline() {
+  const segs = state.segments;
+  const frames = state.frames;
+  const dur = state.duration;
+  const title = $("title").value.trim() || state.title;
+
+  // 按字符预算分块
+  const chunks = [];
+  let start = 0, size = 0;
+  for (let i = 0; i < segs.length; i++) {
+    size += segs[i].text.length + 12;
+    if (size >= 3000 && i > start) { chunks.push([start, i]); start = i; size = 0; }
+  }
+  if (start < segs.length) chunks.push([start, segs.length]);
+  if (!chunks.length) chunks.push([0, segs.length]);
+  log(`结构化：${chunks.length} 个上下文块`);
+
+  async function outlineRange(a, b, depth) {
+    depth = depth || 0;
+    const spanSec = segs[b - 1].end - segs[a].start;
+    const maxSteps = Math.max(6, Math.min(20, Math.floor(spanSec / 25) + 2));
+    const transcriptText = segs.slice(a, b).map((s) => `[${s.i}] ${fmtTime(s.start)} ${s.text}`).join("\n");
+    const fb = framesBlock(frames, segs[a].start, segs[b - 1].end);
+    try {
+      const res = await callLlm(buildUserPrompt(title, dur, transcriptText, fb, maxSteps));
+      return res.chapters || [];
+    } catch (err) {
+      if (depth >= 3 || b - a <= 6) {
+        log(`  [${a}-${b}] 结构化失败：${err.message}`);
+        return [];
+      }
+      const mid = a + Math.floor((b - a) / 2);
+      log(`  [${a}-${b}] 失败（${err.message}），二分重试`);
+      return (await outlineRange(a, mid, depth + 1)).concat(await outlineRange(mid, b, depth + 1));
+    }
+  }
+
+  const all = [];
+  for (let ci = 0; ci < chunks.length; ci++) {
+    checkAbort();
+    const chapters = await outlineRange(chunks[ci][0], chunks[ci][1]);
+    if (ci > 0 && chapters.length && all.length && all[all.length - 1].title === chapters[0].title) {
+      all[all.length - 1].steps = (all[all.length - 1].steps || []).concat(chapters[0].steps || []);
+      chapters.shift();
+    }
+    all.push(...chapters);
+    log(`  块 ${ci + 1}/${chunks.length} → 累计 ${all.length} 章`);
+  }
+  if (!all.length) throw new Error("没有得到任何章节");
+
+  return normalize(all, segs, frames, dur);
+}
+
+function normalize(chapters, segs, frames, dur) {
+  const byI = new Map(segs.map((s) => [s.i, s]));
+  const flat = [];
+  for (const ch of chapters) {
+    const steps = [];
+    for (const raw of ch.steps || []) {
+      const si = raw.seg;
+      if (!Number.isInteger(si) || !byI.has(si)) continue;
+      steps.push({
+        seg: si,
+        start: byI.get(si).start,
+        text: String(raw.text || "").trim(),
+        bullets: (raw.bullets || []).map((x) => String(x).trim()).filter(Boolean),
+        caption: String(raw.caption || "").trim(),
+        figure: String(raw.figure || "").trim(),
+      });
+    }
+    steps.sort((x, y) => x.seg - y.seg);
+    const cleaned = [];
+    let last = -1;
+    for (const s of steps) {
+      if (s.seg <= last) continue;
+      cleaned.push(s); last = s.seg;
+    }
+    ch.steps = cleaned;
+    flat.push(...cleaned);
+  }
+  if (!flat.length) throw new Error("结构化结果为空");
+
+  flat.sort((x, y) => x.seg - y.seg);
+  flat.forEach((s, i) => {
+    const nxt = flat[i + 1];
+    s.end = nxt ? nxt.start : dur;
+    if (s.end <= s.start) s.end = Math.min(s.start + 8, dur);
+    if (!s.text) s.text = byI.get(s.seg).text;
+  });
+
+  // 配图
+  const byId = new Map(frames.map((f) => [f.id, f]));
+  const used = new Set();
+  let n = 0;
+  for (const ch of chapters) {
+    for (const s of ch.steps) {
+      let pick = null;
+      const fid = (s.figure || "").replace(/^[Ff]/, "").trim();
+      const cand = byId.get(fid);
+      if (cand && cand.t >= s.start - 2.5 && cand.t <= s.end + 2.5 && !used.has(cand.id)) pick = cand;
+      if (!pick) {
+        const inWin = frames.filter((f) => !used.has(f.id) && f.t >= s.start - 1 && f.t <= s.end + 0.5);
+        const pool = inWin.length ? inWin : frames.filter((f) => !used.has(f.id));
+        const sorted = pool.slice().sort((x, y) => y.score - x.score);
+        for (const f of sorted) {
+          if ([...used].every((id) => Math.abs(byId.get(id).t - f.t) >= 2)) { pick = f; break; }
+        }
+        if (!pick && sorted.length) pick = sorted[0];
+      }
+      if (pick) { used.add(pick.id); s.figureObj = pick; n++; }
+      else s.figureObj = null;
+    }
+  }
+
+  const kept = chapters.filter((c) => (c.steps || []).length);
+  kept.forEach((ch, ci) => {
+    ch.id = "c" + (ci + 1);
+    ch.title = ch.title || "第 " + (ci + 1) + " 章";
+    ch.summary = ch.summary || "";
+    ch.steps.forEach((s, si) => {
+      s.id = ch.id + "-s" + (si + 1);
+      if (!s.caption) s.caption = s.text.slice(0, 22);
+    });
+  });
+
+  return { chapters: kept };
+}
+
+/* ---------- 渲染成品 ---------- */
+const GUIDE_CSS = `
+:root{--ink:#1c1a17;--ink-2:#4a453d;--ink-3:#7a7368;--paper:#fdfcf8;--rule:#d8d2c4;--accent:#8b2f1d;--mark:#f2e9d8}
+*{box-sizing:border-box}
+body{margin:0;background:#efece3;color:var(--ink);font-family:"Songti SC","SimSun","Noto Serif CJK SC",Georgia,serif;font-size:16px;line-height:1.85;text-align:justify}
+.sheet{max-width:780px;margin:0 auto;background:var(--paper);padding:56px 64px 72px;box-shadow:0 1px 0 var(--rule),0 18px 48px rgba(0,0,0,.08)}
+header.masthead{border-bottom:3px double var(--ink);padding-bottom:22px;margin-bottom:30px}
+.kicker{font-family:ui-monospace,Consolas,monospace;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent);margin-bottom:14px}
+h1{font-size:31px;line-height:1.35;margin:0 0 12px;font-weight:700}
+.byline{font-size:13px;color:var(--ink-3);font-family:ui-monospace,Consolas,monospace}
+.byline span+span::before{content:" / ";color:var(--rule)}
+.lede{margin:22px 0 0;padding:14px 18px;background:var(--mark);border-left:4px solid var(--accent);font-size:15px;color:var(--ink-2)}
+nav.toc{border:1px solid var(--rule);padding:18px 24px;margin:0 0 42px;background:#fff}
+nav.toc h2{font-size:12px;letter-spacing:.18em;margin:0 0 12px;color:var(--ink-3);font-family:ui-monospace,Consolas,monospace;font-weight:600;text-transform:uppercase}
+nav.toc ol{margin:0;padding-left:1.4em;font-size:14.5px}
+nav.toc li{margin:5px 0}
+nav.toc a{color:var(--ink);text-decoration:none;border-bottom:1px dotted var(--rule)}
+nav.toc a:hover{color:var(--accent);border-bottom-color:var(--accent)}
+nav.toc .cnt{color:var(--ink-3);font-size:12px;margin-left:6px}
+section.chapter{margin:0 0 54px;counter-reset:step}
+section.chapter>h2{font-size:22px;margin:0 0 6px;padding-bottom:10px;border-bottom:1px solid var(--rule)}
+section.chapter>h2 .no{color:var(--accent);font-family:ui-monospace,Consolas,monospace;font-size:15px;margin-right:10px}
+.chapter-sum{color:var(--ink-3);font-size:14px;margin:10px 0 26px;font-style:italic}
+.step{margin:0 0 30px;counter-increment:step}
+.step .lead{position:relative;padding-left:2.4em;font-size:16.5px;font-weight:700}
+.step .lead::before{content:counter(step);position:absolute;left:0;top:.05em;width:1.7em;height:1.7em;line-height:1.7em;text-align:center;background:var(--ink);color:var(--paper);border-radius:50%;font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:600}
+.step ul{margin:10px 0 0 2.4em;padding:0;list-style:none}
+.step ul li{position:relative;padding-left:1.1em;color:var(--ink-2);font-size:15px;margin:4px 0}
+.step ul li::before{content:"\\25AA";position:absolute;left:0;color:var(--accent);font-size:11px;top:.35em}
+figure{margin:16px 0 0 2.4em}
+figure img{display:block;width:auto;max-width:100%;max-height:72vh;margin:0 auto;border:1px solid var(--rule);background:#000}
+figcaption{font-size:12.5px;color:var(--ink-3);margin-top:8px;text-align:center;font-family:ui-monospace,Consolas,monospace;line-height:1.6}
+figcaption .fno{color:var(--ink-2);font-weight:600}
+figcaption .ts{color:var(--rule);margin:0 .45em}
+figcaption .ts::before{content:"\\25B8 "}
+.back{font-size:12px;text-align:right;margin-top:14px}
+.back a{color:var(--ink-3);text-decoration:none;font-family:ui-monospace,Consolas,monospace}
+footer.colophon{border-top:3px double var(--ink);margin-top:20px;padding-top:18px;font-size:12px;color:var(--ink-3);font-family:ui-monospace,Consolas,monospace;text-align:left;line-height:1.8}
+footer.colophon .row{margin:3px 0}
+footer.colophon a{color:var(--ink-3);text-decoration:none;word-break:break-all;overflow-wrap:anywhere}
+@media (max-width:640px){.sheet{padding:32px 22px 48px}h1{font-size:24px}figure,.step ul{margin-left:0}}
+@media print{body{background:#fff}.sheet{box-shadow:none;max-width:none;padding:0}.step,figure{break-inside:avoid}}
+`;
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function buildGuideHtml(title, storyboard, meta) {
+  const chapters = storyboard.chapters || [];
+  const totalSteps = chapters.reduce((a, c) => a + c.steps.length, 0);
+
+  const byline = [];
+  if (meta.source) byline.push(esc(meta.source));
+  byline.push("时长 " + fmtTime(meta.duration));
+  byline.push("共 " + chapters.length + " 章");
+  byline.push(totalSteps + " 步");
+
+  const toc = chapters.map((c, i) =>
+    `<li><a href="#${c.id}">${esc(c.title)}</a><span class="cnt">${c.steps.length} 步</span></li>`
+  ).join("\n      ");
+
+  const bodyParts = [];
+  let figNo = 0;
+  chapters.forEach((c, ci) => {
+    bodyParts.push(`<section class="chapter" id="${c.id}">`);
+    bodyParts.push(`<h2><span class="no">${String(ci + 1).padStart(2, "0")}</span>${esc(c.title)}</h2>`);
+    if (c.summary) bodyParts.push(`<p class="chapter-sum">${esc(c.summary)}</p>`);
+    for (const s of c.steps) {
+      bodyParts.push('<div class="step">');
+      bodyParts.push(`<p class="lead">${esc(s.text)}</p>`);
+      if (s.bullets && s.bullets.length) {
+        bodyParts.push("<ul>" + s.bullets.map((b) => `<li>${esc(b)}</li>`).join("") + "</ul>");
+      }
+      if (s.figureObj) {
+        figNo++;
+        const cap = s.caption || s.text.slice(0, 22);
+        bodyParts.push("<figure>");
+        bodyParts.push(`<img src="${s.figureObj.dataUrl}" alt="${esc(cap)}" loading="lazy">`);
+        bodyParts.push(
+          `<figcaption><span class="fno">图 ${figNo}</span>` +
+          `<span class="ts">${fmtTime(s.figureObj.t)}</span>${esc(cap)}</figcaption>`
+        );
+        bodyParts.push("</figure>");
+      }
+      bodyParts.push("</div>");
+    }
+    bodyParts.push('<p class="back"><a href="#top">↑ 回到目录</a></p>');
+    bodyParts.push("</section>");
+  });
+
+  const lede = meta.lede ? `<p class="lede">${esc(meta.lede)}</p>` : "";
+  const src = meta.url
+    ? `<div class="row">原视频：<a href="${esc(meta.url)}">${esc(meta.url.split("?")[0])}</a></div>`
+    : `<div class="row">来源：${esc(meta.source || "本地视频")}</div>`;
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · 图文攻略</title>
+<style>${GUIDE_CSS}</style>
+</head>
+<body>
+<div class="sheet">
+  <header class="masthead" id="top">
+    <div class="kicker">图文攻略 · 由视频整理</div>
+    <h1>${esc(title)}</h1>
+    <div class="byline">${byline.map((b) => `<span>${b}</span>`).join("")}</div>
+    ${lede}
+  </header>
+  <nav class="toc">
+    <h2>目录</h2>
+    <ol>
+      ${toc}
+    </ol>
+  </nav>
+${bodyParts.join("\n")}
+  <footer class="colophon">
+${src}
+    <div class="row">整理于 ${new Date().toISOString().slice(0, 10)}</div>
+  </footer>
+</div>
+</body>
+</html>`;
+}
+
+/* ---------- 主流程 ---------- */
+async function runPipeline() {
+  const c = cfg();
+  if (!c.llmKey) { alert("请先填写 API Key"); return; }
+  if (!state.file) { alert("请先选择视频文件"); return; }
+
+  state.aborted = false;
+  resetSteps();
+  $("log").textContent = "";
+  $("outCard").hidden = true;
+  $("go").disabled = true;
+  $("cancel").disabled = false;
+  const t0 = performance.now();
+
+  try {
+    // 1. 音轨
+    setStep("audio", "active");
+    const audio = await extractAudio();
+    state.duration = state.duration || audio.duration;
+    setStep("audio", "done");
+
+    // 2. 转写
+    setStep("asr", "active");
+    state.segments = await transcribe(audio);
+    log(`转写完成：${state.segments.length} 段`);
+    if (!state.segments.length) throw new Error("转写结果为空");
+    setStep("asr", "done");
+
+    // 3. 取帧
+    setStep("frames", "active");
+    state.frames = await buildFrames();
+    setStep("frames", "done");
+
+    // 4. 视觉
+    setStep("vision", "active");
+    state.frames = await describeFrames(state.frames);
+    setStep("vision", "done");
+
+    // 5. 结构化
+    setStep("outline", "active");
+    state.storyboard = await buildOutline();
+    setStep("outline", "done");
+
+    // 6. 渲染
+    setStep("render", "active");
+    const title = ($("title").value.trim() || state.title || "视频");
+    state.guideHtml = buildGuideHtml(title, state.storyboard, {
+      source: state.file ? state.file.name : "",
+      url: $("videoUrl").value.trim(),
+      duration: state.duration,
+      lede: "",
+    });
+    $("preview").srcdoc = state.guideHtml;
+    $("outCard").hidden = false;
+    const figs = state.storyboard.chapters.reduce(
+      (a, ch) => a + ch.steps.filter((s) => s.figureObj).length, 0
+    );
+    $("outInfo").textContent =
+      `${state.storyboard.chapters.length} 章 / ` +
+      `${state.storyboard.chapters.reduce((a, ch) => a + ch.steps.length, 0)} 步 / ${figs} 图 · ` +
+      `用时 ${((performance.now() - t0) / 1000).toFixed(0)} 秒`;
+    setStep("render", "done");
+    log("完成，可以下载了。");
+    $("outCard").scrollIntoView({ behavior: "smooth" });
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    if (msg === "__ABORTED__") {
+      log("已停止。");
+      document.querySelectorAll("#steps li.active").forEach((li) => li.classList.remove("active"));
+    } else {
+      log("失败：" + explainFetchError(err));
+      const active = document.querySelector("#steps li.active");
+      if (active) { active.classList.remove("active"); active.classList.add("fail"); }
+    }
+  } finally {
+    $("go").disabled = false;
+    $("cancel").disabled = true;
+  }
+}
+
+function download() {
+  const title = sanitizeName($("title").value.trim() || state.title);
+  const name = title + "图文攻略.html";
+  const blob = new Blob([state.guideHtml], { type: "text/html;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  log("已下载：" + name);
+}
+
+/* ---------- 接线 ---------- */
+$("go").addEventListener("click", runPipeline);
+$("cancel").addEventListener("click", () => { state.aborted = true; log("正在停止…"); });
+$("dl").addEventListener("click", download);
+$("open").addEventListener("click", () => {
+  const w = window.open("", "_blank");
+  if (w) { w.document.write(state.guideHtml); w.document.close(); }
+});
+CFG_KEYS.forEach((k) => $(k).addEventListener("change", saveCfg));
+
+$("testLlm").addEventListener("click", async (e) => {
+  const btn = e.target; btn.disabled = true; btn.textContent = "测试中…";
+  try {
+    const c = cfg();
+    const r = await postJson(chatUrl(c.llmUrl), {
+      model: c.llmModel,
+      messages: [{ role: "user", content: '只输出 JSON：{"ok":true}' }],
+      max_tokens: 50,
+      response_format: { type: "json_object" },
+      ...thinkingOff(c.llmUrl),
+    }, c.llmKey, { timeout: 60000 });
+    log("文本模型可用：" + (r.choices && r.choices[0].message.content || "").slice(0, 80));
+    btn.textContent = "成文 ✓";
+  } catch (err) {
+    log("文本模型失败：" + explainFetchError(err));
+    btn.textContent = "成文 ✗";
+  } finally { btn.disabled = false; }
+});
+
+$("testVis").addEventListener("click", async (e) => {
+  const btn = e.target; btn.disabled = true; btn.textContent = "测试中…";
+  try {
+    const c = cfg();
+    const cv = newCanvas(320, 180);
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#3a4a6b"; ctx.fillRect(0, 0, 320, 180);
+    ctx.fillStyle = "#d8cfb0"; ctx.fillRect(60, 60, 200, 80);
+    ctx.fillStyle = "#111"; ctx.font = "20px sans-serif"; ctx.fillText("TEST 测试画面", 70, 110);
+    const r = await postJson(chatUrl(c.visUrl), {
+      model: c.visModel,
+      stream: false, max_tokens: 80,
+      ...thinkingOff(c.visUrl),
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: cv.toDataURL("image/jpeg", 0.8), detail: "low" } },
+        { type: "text", text: "一句话描述这张图。" },
+      ]}],
+    }, c.visKey, { timeout: 120000 });
+    log("视觉模型可用：" + (r.choices[0].message.content || "").slice(0, 100));
+    btn.textContent = "视觉 ✓";
+  } catch (err) {
+    log("视觉模型失败：" + explainFetchError(err));
+    btn.textContent = "视觉 ✗";
+  } finally { btn.disabled = false; }
+});
+
+$("testAsr").addEventListener("click", async (e) => {
+  const btn = e.target; btn.disabled = true; btn.textContent = "测试中…";
+  const c = cfg();
+  if (!c.asrKey) { log("还没填 API Key。"); btn.textContent = "识别 ✗"; btn.disabled = false; return; }
+  try {
+    // 造 1 秒 440Hz 正弦波，按正式接口格式发一次
+    const rate = 16000;
+    const buf = new Float32Array(rate);
+    for (let i = 0; i < rate; i++) buf[i] = Math.sin((2 * Math.PI * 440 * i) / rate) * 0.2;
+    const fd = new FormData();
+    fd.append("file", encodeWav(buf, rate), "test.wav");
+    const resp = await fetch(c.asrUrl, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + c.asrKey },
+      body: fd,
+    });
+    const body = await resp.text();
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} ${body.slice(0, 160)}`);
+    const d = JSON.parse(body);
+    log("语音识别可用（返回：" + JSON.stringify(d.text || "").slice(0, 40) + "）");
+    btn.textContent = "识别 ✓";
+  } catch (err) {
+    log("语音识别失败：" + explainFetchError(err));
+    btn.textContent = "识别 ✗";
+  } finally { btn.disabled = false; }
+});
+
+loadCfg();
+log("就绪。填 API Key → 选视频 → 开始生成。");
+
+</script>
+</body>
+</html>

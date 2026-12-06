@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 运行产物与缓存（体积大，不入库）
+out/
+.cache/
+server/cache/
+*.log
+
+# 测试素材（几 MB 的示例视频/音频）
+tests/_e2e_sample.mp4
+tests/asr_web/*.wav
+tests/asr_web/*.mp3
+
+# 本地临时截图
+web/ui.png
+web/ui_challenge.png
+
+# 凭证与私钥，绝不能提交
+*.pem
+*.key
+.env
+.env.*
+cookies.txt
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

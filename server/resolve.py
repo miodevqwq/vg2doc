@@ -1,0 +1,447 @@
+"""vg2doc 视频解析服务：把 B 站链接换成一条可直接播放的直链。
+
+设计原则：**服务器只做「取直链」这一件事，永远不转发视频字节。**
+
+    GET /            → 网页版（静态）
+    GET /health      → 健康检查
+    GET /bili?url=.. → {"code":0,"bvid","cid","title","duration","url"}
+                       url 是 B 站 CDN 的直链，由浏览器自己下载
+
+为什么不能少这一步：B 站 playurl 接口强制校验 Referer 必须是 *.bilibili.com，
+浏览器伪造不了；而 B 站 CDN 是允许跨域的，所以只要拿到直链，浏览器就能自己拉流。
+
+为什么故意不提供转发接口：这个服务会开在公网给别人用，
+任何「服务器帮忙下载/中转视频」的接口都会变成带宽炸弹。这里不实现，
+连开关都不留——想加也加不回来。
+
+依赖：纯标准库（Python 3.8+），不需要装任何第三方包。
+
+用法：
+    python3 server/resolve.py --port 80 --static-dir ./web
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+BILI_HEADERS = {
+    "Referer": "https://www.bilibili.com/",
+    "User-Agent": UA,
+    "Accept": "application/json, text/plain, */*",
+    "Origin": "https://www.bilibili.com",
+}
+
+# 元数据缓存（标题/时长/cid）。注意：**直链不缓存**——
+# B 站 CDN 对同一个签名 URL 有频率限制，复用旧链接会 403。
+_META: dict[str, tuple[float, dict]] = {}
+_META_TTL = 600
+_META_LOCK = threading.Lock()
+
+_BUVID = {"cookie": ""}
+_BUVID_LOCK = threading.Lock()
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+# ---------- 访问控制 ----------
+# 思路：先过一道简单人机题换一张 1 小时的票，/bili 只认票。
+# 这样「直接开个 URL 刷接口」就不行了，必须走完整流程；再叠加按 IP 限流。
+# 真正的强验证（Turnstile / hCaptcha）需要第三方密钥，这里刻意不引入。
+_RATE: dict[str, list[float]] = {}
+_RATE_LOCK = threading.Lock()
+
+_TOKENS: dict[str, float] = {}                       # token -> 过期时间戳
+_CHALLENGES: dict[str, tuple[str, float]] = {}       # id -> (答案, 过期时间戳)
+_CTX_LOCK = threading.Lock()
+TOKEN_TTL = 3600                                     # 票有效期 1 小时
+CHALLENGE_TTL = 180                                  # 挑战 3 分钟内有效，且一次性
+
+
+def _rate_ok(ip: str, limit: int, window: float = 60.0) -> bool:
+    if limit <= 0:
+        return True
+    now = time.time()
+    with _RATE_LOCK:
+        hits = _RATE.setdefault(ip, [])
+        while hits and now - hits[0] > window:
+            hits.pop(0)
+        if len(hits) >= limit:
+            return False
+        hits.append(now)
+        return True
+
+
+def _new_challenge() -> dict:
+    import random
+
+    a, b = random.randint(11, 89), random.randint(11, 89)
+    question = f"{a} + {b} 等于多少？"
+    answer = str(a + b)
+    cid = secrets.token_urlsafe(12)
+    now = time.time()
+    with _CTX_LOCK:
+        for k, (_, exp) in list(_CHALLENGES.items()):
+            if exp < now:
+                _CHALLENGES.pop(k, None)
+        _CHALLENGES[cid] = (answer, now + CHALLENGE_TTL)
+    return {"id": cid, "question": question, "expires_in": CHALLENGE_TTL}
+
+
+def _check_challenge(cid: str, answer: str) -> bool:
+    """校验并作废挑战（一次性）。"""
+    with _CTX_LOCK:
+        item = _CHALLENGES.pop(cid, None)
+    if not item:
+        return False
+    right, exp = item
+    if time.time() > exp:
+        return False
+    return str(answer).strip() == right
+
+
+def _issue_token() -> dict:
+    tok = secrets.token_urlsafe(24)
+    exp = time.time() + TOKEN_TTL
+    with _CTX_LOCK:
+        for k, v in list(_TOKENS.items()):
+            if v < time.time():
+                _TOKENS.pop(k, None)
+        _TOKENS[tok] = exp
+    return {"token": tok, "expires_in": TOKEN_TTL}
+
+
+def _token_ok(value: str) -> bool:
+    if not value:
+        return False
+    with _CTX_LOCK:
+        exp = _TOKENS.get(value)
+    return bool(exp and exp > time.time())
+
+
+class BiliError(Exception):
+    def __init__(self, msg: str, status: int = 502):
+        super().__init__(msg)
+        self.status = status
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """不跟 3xx：b23.tv 的 Location 就够了，跟进去只会撞上 WAF 的 412。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def _headers() -> dict:
+    return dict(BILI_HEADERS, **({"Cookie": _BUVID["cookie"]} if _BUVID["cookie"] else {}))
+
+
+def _get(url: str, *, follow: bool = True, timeout: int = 20) -> bytes:
+    req = urllib.request.Request(url, headers=_headers())
+    opener = urllib.request.urlopen if follow else _opener.open
+    with opener(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _ensure_buvid() -> None:
+    """机房 IP 不带 buvid3 会被 412，先领一对再请求。"""
+    with _BUVID_LOCK:
+        if _BUVID["cookie"]:
+            return
+        try:
+            d = json.loads(_get("https://api.bilibili.com/x/frontend/finger/spi"))
+            _BUVID["cookie"] = f"buvid3={d['data']['b_3']}; buvid4={d['data']['b_4']}"
+            log("已获取 buvid3/buvid4")
+        except Exception as exc:
+            log(f"取 buvid 失败（继续尝试）：{exc}")
+
+
+def _json_get(url: str) -> dict:
+    raw = _get(url)
+    try:
+        return json.loads(raw)
+    except Exception:
+        head = raw[:120].decode("utf-8", "replace")
+        raise BiliError(f"B 站返回的不是 JSON（可能被风控）：{head}")
+
+
+def _bvid_from(page: str) -> str:
+    """从链接或它的 302 Location 里认出 BV 号，全程不碰 bilibili 的 HTML 页面。"""
+    m = re.search(r"BV[0-9A-Za-z]{10}", page)
+    if m:
+        return m.group(0)
+    try:
+        _get(page, follow=False, timeout=15)
+        raise BiliError("链接没有跳转到视频页")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (301, 302, 303, 307, 308):
+            loc = exc.headers.get("Location", "") or ""
+            m = re.search(r"BV[0-9A-Za-z]{10}", loc)
+            if m:
+                return m.group(0)
+            raise BiliError(f"跳转目标里没有 BV 号：{loc[:120]}")
+        raise BiliError(f"打开链接失败：HTTP {exc.code}")
+    except BiliError:
+        raise
+    except Exception as exc:
+        raise BiliError(f"打开链接失败：{exc}")
+
+
+def bili_resolve(page: str, fresh: bool = False) -> dict:
+    """贴一个 B 站链接，返回 {code,bvid,cid,title,duration,url}。
+
+    url 每次重新签名；标题/时长/cid 才缓存。
+    """
+    _ensure_buvid()
+    bvid = _bvid_from(page)
+
+    now = time.time()
+    meta = None
+    with _META_LOCK:
+        hit = _META.get(bvid)
+        if hit and not fresh and now - hit[0] < _META_TTL:
+            meta = hit[1]
+
+    if meta is None:
+        cid, title, duration = "", "", 0
+        try:
+            view = _json_get(f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}")
+            if view.get("code") == 0:
+                cid = str(view["data"]["cid"])
+                title = view["data"].get("title", "")
+                duration = view["data"].get("duration", 0)
+            else:
+                log(f"view 返回 {view.get('code')}，改用 pagelist")
+        except BiliError as exc:
+            log(f"view 失败（{exc}），改用 pagelist")
+
+        if not cid:                      # 机房 IP 上 view 有时被风控
+            pl = _json_get(f"https://api.bilibili.com/x/player/pagelist?bvid={bvid}")
+            if pl.get("code") != 0 or not pl.get("data"):
+                raise BiliError(f"pagelist 也失败：{pl.get('message')}")
+            first = pl["data"][0]
+            cid = str(first["cid"])
+            duration = first.get("duration", 0)
+            title = title or str(first.get("part", "")).replace(".mp4", "")
+
+        meta = {"bvid": bvid, "cid": cid, "title": title, "duration": duration}
+        with _META_LOCK:
+            _META[bvid] = (now, meta)
+
+    # qn=64 → 720p；platform=html5 + fnval=1 → 单文件 MP4（H.264，浏览器能解）
+    play = _json_get(
+        "https://api.bilibili.com/x/player/playurl"
+        f"?bvid={bvid}&cid={meta['cid']}&qn=64&fnval=1&platform=html5&high_quality=1"
+    )
+    if play.get("code") != 0:
+        raise BiliError(f"playurl 失败：{play.get('message')}")
+    durl = (play.get("data") or {}).get("durl") or []
+    if not durl:
+        raise BiliError("没有拿到直链（可能需要登录或视频受限）")
+
+    return {
+        "code": 0,
+        "bvid": bvid,
+        "cid": meta["cid"],
+        "title": meta["title"],
+        "duration": meta["duration"],
+        "url": durl[0]["url"],
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "vg2doc-bili/2.0"
+    protocol_version = "HTTP/1.1"
+    static_dir: str = ""
+    no_auth: bool = False
+    rate_limit: int = 40
+
+    def _bearer(self) -> str:
+        raw = self.headers.get("Authorization") or ""
+        if raw.lower().startswith("bearer "):
+            return raw[7:].strip()
+        qs = parse_qs(urlparse(self.path).query)
+        return (qs.get("token") or [""])[0].strip()
+
+    # ---------- 基础 ----------
+    def _cors(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+
+    def _json(self, code: int, obj: dict) -> None:
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.send_response(200 if self.path.split("?")[0] in ("/", "/health") else 404)
+        self._cors()
+        self.end_headers()
+
+    # ---------- 路由 ----------
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0]
+
+        if self.static_dir and path in ("/", "/index.html", "/vg2doc.html"):
+            self._serve_static()
+            return
+        if path.startswith("/health"):
+            self._json(200, {"ok": True, "service": "vg2doc-bili",
+                             "static": bool(self.static_dir), "auth": not self.no_auth})
+            return
+        if path.startswith("/challenge"):
+            ip = self.client_address[0]
+            if not _rate_ok(ip, self.rate_limit):
+                self._json(429, {"error": "请求太频繁，稍后再试"})
+                return
+            self._json(200, _new_challenge())
+            return
+        if path.startswith("/bili"):
+            self._bili()
+            return
+        self._json(404, {"error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0]
+        if not path.startswith("/token"):
+            self._json(404, {"error": "not found"})
+            return
+        ip = self.client_address[0]
+        if not _rate_ok(ip, self.rate_limit):
+            self._json(429, {"error": "请求太频繁，稍后再试"})
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except Exception:
+            self._json(400, {"error": "请求体不是合法 JSON"})
+            return
+        if not _check_challenge(str(body.get("id") or ""), str(body.get("answer") or "")):
+            self._json(400, {"code": -1, "error": "验证答案不对或已过期"})
+            return
+        self._json(200, _issue_token())
+
+    def _serve_static(self) -> None:
+        file = Path(self.static_dir) / "vg2doc.html"
+        if not file.exists():
+            self._json(404, {"error": "找不到网页文件"})
+            return
+        body = file.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _bili(self) -> None:
+        qs = parse_qs(urlparse(self.path).query)
+        page = (qs.get("url") or [""])[0].strip()
+        fresh = (qs.get("fresh") or [""])[0] == "1"
+        if not page.startswith(("http://", "https://")):
+            self._json(400, {"code": -1, "error": "缺少 url 参数"})
+            return
+
+        ok = True
+        why = ""
+        if not self.no_auth:
+            ok = _token_ok(self._bearer())
+            why = "需要先通过人机验证（令牌缺失或已过期）"
+        if not ok:
+            log(f"拒绝 {self.client_address[0]}：{why}")
+            self._json(401, {"code": -1, "error": why})
+            return
+
+        ip = self.client_address[0]
+        if not _rate_ok(ip, self.rate_limit):
+            self._json(429, {"code": -1, "error": f"请求太频繁（每分钟上限 {self.rate_limit} 次）"})
+            return
+
+        try:
+            result = bili_resolve(page, fresh=fresh)
+        except BiliError as exc:
+            self._json(exc.status, {"code": -1, "error": str(exc)})
+            return
+        except Exception as exc:  # pragma: no cover
+            self._json(500, {"code": -1, "error": f"{type(exc).__name__}: {exc}"})
+            return
+        self._json(200, result)
+
+    def log_message(self, fmt: str, *args) -> None:
+        if os.environ.get("VG2DOC_VERBOSE"):
+            super().log_message(fmt, *args)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+
+
+def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+    ap = argparse.ArgumentParser(description="vg2doc 视频解析服务（只取直链，不转发视频）")
+    ap.add_argument("--port", type=int, default=18800)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--static-dir", default="", help="托管网页版：指向含 vg2doc.html 的目录")
+    ap.add_argument("--allow-any-origin", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--no-auth", action="store_true",
+                    help="关闭人机验证（自己部署、不想让访客做题时用）")
+    ap.add_argument("--rate-limit", type=int, default=40,
+                    help="每个 IP 每分钟最多请求数（0 = 不限）")
+    args = ap.parse_args()
+
+    Handler.static_dir = args.static_dir
+    Handler.no_auth = args.no_auth
+    Handler.rate_limit = args.rate_limit
+    srv = Server((args.host, args.port), Handler)
+    log(f"解析服务已启动：http://{args.host}:{args.port}")
+    log("  只提供 /bili（取直链）与静态页面，不转发任何视频字节")
+    log(f"  人机验证：{'⚠ 已关闭（任何人可直调 /bili）' if args.no_auth else '开启（做题换 1 小时令牌）'}")
+    log(f"  限流：{'关闭' if args.rate_limit <= 0 else str(args.rate_limit) + ' 次/分钟/IP'}")
+    if args.static_dir:
+        log(f"  网页目录 {args.static_dir}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        log("已停止")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

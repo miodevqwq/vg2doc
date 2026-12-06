@@ -1,0 +1,6 @@
+yt-dlp>=2024.1
+imageio-ffmpeg>=0.5
+faster-whisper>=1.0
+pillow>=10.0
+# 可选：把 whisper 输出的繁体转成简体（不装也能跑，只是可能保留繁体）
+zhconv>=1.4

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>浏览器内 ASR 测试</title>
+<style>
+  body{font-family:ui-monospace,Consolas,monospace;background:#1e1e1e;color:#ddd;padding:20px;line-height:1.7}
+  #log{white-space:pre-wrap;font-size:13px}
+  .ok{color:#7ec699}.err{color:#e06c75}.dim{color:#888}
+</style>
+</head>
+<body>
+<div id="log"></div>
+<script type="module">
+const logEl = document.getElementById("log");
+const log = (m) => { logEl.textContent += m + "\n"; console.log(m); };
+window.__result = null;
+
+const params = new URLSearchParams(location.search);
+const MODEL = params.get("model") || "onnx-community/whisper-base";
+const DTYPE = params.get("dtype") || "q8";
+const DEVICE = params.get("device") || "wasm";
+const CLIP = params.get("clip") || "clip.wav";
+
+(async () => {
+  const t0 = performance.now();
+  try {
+    log(`模型 ${MODEL}  dtype=${DTYPE}  device=${DEVICE}`);
+    const { pipeline, env } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js");
+    env.allowLocalModels = false;
+    env.useBrowserCache = true;
+
+    // 1) 解码音频 → 16k 单声道 Float32
+    const resp = await fetch(CLIP);
+    const buf = await resp.arrayBuffer();
+    const ac = new AudioContext();
+    const decoded = await ac.decodeAudioData(buf);
+    const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+    const src = off.createBufferSource();
+    src.buffer = decoded;
+    src.connect(off.destination);
+    src.start();
+    const rendered = await off.startRendering();
+    const audio = rendered.getChannelData(0);
+    const tAudio = performance.now();
+    log(`音频就绪：${decoded.duration.toFixed(1)}s → ${audio.length} 采样  (${((tAudio - t0) / 1000).toFixed(1)}s)`);
+
+    // 2) 加载模型
+    const asr = await pipeline("automatic-speech-recognition", MODEL, { dtype: DTYPE, device: DEVICE });
+    const tModel = performance.now();
+    log(`模型加载完成 (${((tModel - t0) / 1000).toFixed(1)}s)`);
+
+    // 3) 转写
+    const out = await asr(audio, {
+      language: "zh",
+      task: "transcribe",
+      return_timestamps: true,
+      chunk_length_s: 30,
+      stride_length_s: 5,
+    });
+    const tEnd = performance.now();
+    const dur = decoded.duration;
+    log(`转写完成：${((tEnd - tModel) / 1000).toFixed(1)}s  音频 ${dur.toFixed(1)}s  → 速度 ${(dur / ((tEnd - tModel) / 1000)).toFixed(2)}x 实时`);
+    log(`--- 文本 ---\n${out.text}`);
+
+    window.__result = {
+      ok: true, model: MODEL, dtype: DTYPE, device: DEVICE,
+      audioSec: dur,
+      loadSec: +((tModel - t0) / 1000).toFixed(1),
+      inferSec: +((tEnd - tModel) / 1000).toFixed(1),
+      speed: +(dur / ((tEnd - tModel) / 1000)).toFixed(2),
+      text: out.text,
+      chunks: (out.chunks || []).map(c => ({ t: c.timestamp, text: c.text })),
+    };
+  } catch (e) {
+    log("失败：" + (e && e.message ? e.message : e));
+    window.__result = { ok: false, error: String(e && e.message ? e.message : e) };
+  }
+})();
+</script>
+</body>
+</html>
