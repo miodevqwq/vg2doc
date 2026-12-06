@@ -107,6 +107,15 @@ bash server/deploy-ubuntu.sh        # 装成 systemd 服务，监听 80，开机
 
 想给朋友用又不想让他们做题：服务端加 `--no-auth`，网页版「高级」里勾「后端不鉴权」。
 
+**开 HTTPS**：服务用标准库 `ssl` 直接监听 443，不需要 nginx。
+
+```bash
+sudo bash server/setup-https.sh 你的域名 你的邮箱
+```
+
+自动签 Let's Encrypt 证书、写进 systemd 单元、装续期钩子。
+前置：域名已解析、80 端口公网可达、**443 已在安全组放行**。
+
 ## 工作流程
 
 ```
