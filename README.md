@@ -174,6 +174,12 @@ node   tests/worker_test.js    # Worker 逻辑（11 项）
 node   tests/web_e2e.js        # 浏览器端到端（19 项，需 Edge + 本地视觉服务）
 ```
 
+## 免责声明
+
+本工具免费开源，仅提供格式转换能力。
+你用它处理的内容，版权责任由你自行承担。
+请遵守原视频作者与平台的授权条款。
+
 ## License
 
 MIT
