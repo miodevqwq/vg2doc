@@ -8,7 +8,9 @@ venv/
 # 运行产物与缓存（体积大，不入库）
 out/
 .cache/
+.tmp/
 server/cache/
+vg2doc-smoke-*/
 *.log
 
 # 测试素材（几 MB 的示例视频/音频）

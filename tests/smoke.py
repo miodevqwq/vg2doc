@@ -49,7 +49,11 @@ def make_frame(work: Path, fid: str, t: float, score: float) -> dict:
 
 
 def main() -> int:
-    tmp = Path(tempfile.mkdtemp(prefix="vg2doc-smoke-"))
+    # 固定落在仓库内的 .tmp/（已 gitignore）。不用系统临时目录，
+    # 因为某些受限环境下 tempfile 会退化到当前目录，把产物撒进仓库根目录。
+    tmp_root = Path(__file__).resolve().parents[1] / ".tmp"
+    tmp_root.mkdir(exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="vg2doc-smoke-", dir=tmp_root))
     work = tmp / "work"
     work.mkdir(parents=True)
 
