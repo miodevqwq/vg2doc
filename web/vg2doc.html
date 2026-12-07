@@ -212,6 +212,10 @@
       <input id="videoUrl" type="text" placeholder="https://b23.tv/xxxx 或任意视频页链接" style="flex:1; min-width:260px">
       <button class="ghost" id="loadUrl">读取地址</button>
     </div>
+    <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
+      <input id="autoStart" type="checkbox" checked style="width:auto">
+      <span>读取后自动生成（长视频可以直接切走，回来看结果）</span>
+    </label>
     <div class="grid" style="margin-top:12px">
       <label class="f">攻略标题
         <input id="title" type="text" placeholder="选择视频后自动填入">
@@ -305,11 +309,30 @@ function log(msg, cls) {
   if (cls) console.log(msg);
 }
 
+/* 把进度写到标签页标题：长视频用户会切走，回来看一眼就知道跑到哪了。
+   restore=true 时保持显示（用于"完成"），否则由调用方负责恢复。 */
+const BASE_TITLE = "视频攻略 → 图文攻略";
+function setTabTitle(text, keep) {
+  document.title = text ? `${text} · vg2doc` : BASE_TITLE;
+  if (keep) setTabTitle._kept = true;
+}
+
+const STEP_LABEL = {
+  audio: "解码音轨", asr: "语音识别", frames: "取帧",
+  vision: "看图标注", outline: "成文", render: "排版",
+};
+
 function setStep(key, status) {
   const li = document.querySelector(`#steps li[data-k="${key}"]`);
   if (!li) return;
   li.classList.remove("active", "done", "fail");
   if (status) li.classList.add(status);
+  // 正在跑的那一步同步到标签页标题
+  if (status === "active") {
+    const total = document.querySelectorAll("#steps li").length;
+    const idx = [...document.querySelectorAll("#steps li")].findIndex((x) => x.dataset.k === key) + 1;
+    setTabTitle(`生成中 ${idx}/${total} ${STEP_LABEL[key] || ""}`.trim());
+  }
 }
 
 function resetSteps() {
@@ -341,7 +364,7 @@ function checkAbort() {
 
 /* ---------- 配置持久化 ---------- */
 const CFG_KEYS = ["apiKey", "apiUrl", "llmModel", "visModel", "asrChunk", "resolverUrl", "noAuth",
-                  "thinkOutline", "thinkVision",
+                  "thinkOutline", "thinkVision", "autoStart",
                   "llmUrl", "llmKey", "visUrl", "visKey", "asrUrl", "asrKey"];
 const CFG_DEFAULTS = {
   apiKey: "",
@@ -353,6 +376,7 @@ const CFG_DEFAULTS = {
   noAuth: "",
   thinkOutline: "1",   // 成文默认开思考：配图/图注更准，代价是慢一些、贵一些
   thinkVision: "",     // 看图默认关：60 次小调用，思考纯烧钱且几乎没有收益
+  autoStart: "1",      // 读完链接自动开始生成（长视频用户会切走）
   // 高级项：留空则回退到上面的共用值
   llmUrl: "",
   llmKey: "",
@@ -764,6 +788,16 @@ $("loadUrl").addEventListener("click", async () => {
     state.file = new File([blob], (title || "video") + ".mp4", { type: blob.type || "video/mp4" });
     await attachVideo(URL.createObjectURL(blob), title || "视频");
     log(`已就绪：${(blob.size / 1048576).toFixed(1)}MB`);
+    // 读完直接开工：长视频要等一两分钟，用户通常是丢个链接就切走，
+    // 回来再点一次「生成」很烦。
+    if ($("autoStart").checked) {
+      if (!cfg().apiKey) {
+        log("没有填 API Key，先不自动生成。填好后再点「开始生成」。");
+      } else if (!state.running) {
+        log("自动开始生成（可在下方取消勾选「读取后自动生成」）");
+        runPipeline();
+      }
+    }
   } catch (err) {
     log("地址读取失败：" + explainFetchError(err));
   } finally {
@@ -1699,7 +1733,9 @@ async function runPipeline() {
   const c = cfg();
   if (!c.llmKey) { alert("请先填写 API Key"); return; }
   if (!state.file) { alert("请先选择视频文件"); return; }
+  if (state.running) { log("已经在生成中，忽略这次请求。"); return; }
 
+  state.running = true;
   state.aborted = false;
   resetSteps();
   $("log").textContent = "";
@@ -1758,6 +1794,7 @@ async function runPipeline() {
       `用时 ${((performance.now() - t0) / 1000).toFixed(0)} 秒`;
     setStep("render", "done");
     log("完成，可以下载了。");
+    setTabTitle("✓ 生成完成", true);
     $("outCard").scrollIntoView({ behavior: "smooth" });
   } catch (err) {
     const msg = String(err && err.message ? err.message : err);
@@ -1770,6 +1807,8 @@ async function runPipeline() {
       if (active) { active.classList.remove("active"); active.classList.add("fail"); }
     }
   } finally {
+    state.running = false;
+    setTabTitle("");            // 恢复标签页标题
     $("go").disabled = false;
     $("cancel").disabled = true;
   }
