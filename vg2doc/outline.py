@@ -199,48 +199,68 @@ def _naive_storyboard(segments: list[dict], duration: float) -> dict:
     }
 
 
+def _norm_fid(raw: object) -> str:
+    """把模型返回的帧号统一成 4 位补零：'F12' / '12' / 12 → '0012'。"""
+    digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
+    return digits.zfill(4) if digits else ""
+
+
 def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2.0) -> int:
     """给每个步骤挑一张图。
 
     优先用模型选的图（它看过画面描述），但要做校验：帧必须存在、
-    时间必须落在本步窗口内、且没有被别的步骤占用；不合格就退回按分数自动挑。
+    时间必须落在本步窗口内、且没有被别的步骤占用。
+
+    找不到时的兜底**按时间就近挑**，绝不按分数从全片乱挑——
+    否则图注（模型按原帧写的）会和图片对不上，时间戳也会来回跳。
+    实在就近也找不到，就宁可不配图。
     """
     by_id = {f["id"]: f for f in frames}
     used: list[dict] = []
+    last_t = float("-inf")
     count = 0
 
-    def pick_valid(step: dict) -> dict | None:
-        raw = step.get("figure") or ""
-        fid = raw.strip().lstrip("Ff").strip()
-        frame = by_id.get(fid) or by_id.get(raw)
-        if not frame:
-            return None
-        if not (step["start"] - 2.5 <= frame["t"] <= step["end"] + 2.5):
-            return None
-        if frame in used:
-            return None
-        return frame
+    def dist_to_step(f: dict, step: dict) -> float:
+        return abs(f["t"] - (step["start"] + step["end"]) / 2)
 
     for chapter in chapters:
         for step in chapter["steps"]:
-            chosen = pick_valid(step)
-            if chosen is None:
-                lo = step["start"] - 1.0
-                hi = step["end"] + 0.5
-                cands = [f for f in frames if lo <= f["t"] <= hi and f not in used]
-                if not cands:
-                    cands = [f for f in frames if f not in used] or frames
-                cands.sort(key=lambda f: -f["score"])
-                for f in cands:
-                    if all(abs(f["t"] - u["t"]) >= min_gap for u in used):
-                        chosen = f
-                        break
-                if chosen is None and cands:
-                    chosen = cands[0]
-            if chosen:
-                used.append(chosen)
+            raw = step.get("figure") or ""
+            frame = by_id.get(_norm_fid(raw)) or by_id.get(str(raw).strip())
+
+            # 模型给的帧：必须在窗口附近、未被占用
+            if frame and (frame in used or not (
+                step["start"] - 6 <= frame["t"] <= step["end"] + 6
+            )):
+                frame = None
+
+            fell_back = frame is None
+            if fell_back:
+                free = [f for f in frames if f not in used]
+                # 1) 窗口内的帧，取最接近步骤中心的
+                pool = [
+                    f for f in free
+                    if step["start"] - 3 <= f["t"] <= step["end"] + 3 and f["t"] >= last_t - 2
+                ]
+                if not pool:
+                    pool = [f for f in free if step["start"] - 3 <= f["t"] <= step["end"] + 3]
+                # 2) 窗口内没有，退到「时间上最接近」的帧（且不太远）
+                if not pool:
+                    near = sorted(free, key=lambda f: dist_to_step(f, step))
+                    near = [f for f in near if dist_to_step(f, step) <= 20 and f["t"] >= last_t - 2]
+                    pool = near[:1]
+                if pool:
+                    pool.sort(key=lambda f: (-f["score"] * 0.3) + dist_to_step(f, step))
+                    frame = pool[0]
+
+            if frame:
+                used.append(frame)
+                last_t = max(last_t, frame["t"])
+                # 兜底挑到的图与模型写图注时想的不是同一张，改用该图自身的描述
+                if fell_back and frame.get("desc"):
+                    step["caption"] = str(frame["desc"])[:24]
                 step["figures"] = [
-                    {"id": chosen["id"], "t": chosen["t"], "file": chosen["file"]}
+                    {"id": frame["id"], "t": frame["t"], "file": frame["file"]}
                 ]
                 count += 1
             else:

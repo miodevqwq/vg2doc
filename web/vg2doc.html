@@ -1366,23 +1366,52 @@ function normalize(chapters, segs, frames, dur) {
   const byId = new Map(frames.map((f) => [f.id, f]));
   const used = new Set();
   let n = 0;
+  let lastT = -Infinity;          // 已选帧的时间，保持整体单调
+  // 模型可能返回 "F0012" / "F12" / "12" / 12，统一成 4 位补零的 id
+  const normFid = (v) => {
+    const digits = String(v == null ? "" : v).replace(/[^0-9]/g, "");
+    return digits ? digits.padStart(4, "0") : "";
+  };
   for (const ch of chapters) {
     for (const s of ch.steps) {
       let pick = null;
-      const fid = (s.figure || "").replace(/^[Ff]/, "").trim();
-      const cand = byId.get(fid);
-      if (cand && cand.t >= s.start - 2.5 && cand.t <= s.end + 2.5 && !used.has(cand.id)) pick = cand;
+      let fellBack = false;
+      const cand = byId.get(normFid(s.figure));
+      // 模型指定的帧：必须在时间窗附近、未被占用
+      if (cand && !used.has(cand.id) && cand.t >= s.start - 6 && cand.t <= s.end + 6) pick = cand;
+
       if (!pick) {
-        const inWin = frames.filter((f) => !used.has(f.id) && f.t >= s.start - 1 && f.t <= s.end + 0.5);
-        const pool = inWin.length ? inWin : frames.filter((f) => !used.has(f.id));
-        const sorted = pool.slice().sort((x, y) => y.score - x.score);
-        for (const f of sorted) {
-          if ([...used].every((id) => Math.abs(byId.get(id).t - f.t) >= 2)) { pick = f; break; }
+        fellBack = true;
+        const center = (s.start + s.end) / 2;
+        const free = frames.filter((f) => !used.has(f.id));
+        // 1) 优先窗口内的帧，取最接近步骤中心的
+        const dist = (f) => Math.abs(f.t - center);
+        let pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3 && f.t >= lastT - 2);
+        if (!pool.length) pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3);
+        // 2) 窗口内实在没有，退到「时间上最接近」的帧，而不是分数最高的
+        if (!pool.length) {
+          const sortedFree = free.slice().sort((a, b) => dist(a) - dist(b));
+          const near = sortedFree.find((f) => dist(f) <= 20 && f.t >= lastT - 2);
+          if (near) pool = [near];
         }
-        if (!pick && sorted.length) pick = sorted[0];
+        // 3) 仍然没有：宁可不配图，也不要放一张驴唇不对马嘴的图
+        if (pool.length) {
+          pool.sort((a, b) => (b.score - a.score) * 0.3 + (dist(a) - dist(b)));
+          pick = pool[0];
+        }
       }
-      if (pick) { used.add(pick.id); s.figureObj = pick; n++; }
-      else s.figureObj = null;
+
+      if (pick) {
+        used.add(pick.id);
+        lastT = Math.max(lastT, pick.t);
+        // 兜底挑到的帧和模型写图注时想的不是同一张图，图注会与画面不符；
+        // 换成这张图自己的视觉描述，保证「图注 ↔ 图片」一致
+        if (fellBack && pick.desc) s.caption = pick.desc.slice(0, 24);
+        s.figureObj = pick;
+        n++;
+      } else {
+        s.figureObj = null;
+      }
     }
   }
 
