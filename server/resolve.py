@@ -471,12 +471,21 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, _issue_token())
 
     def _serve_acme(self, token: str) -> None:
-        """普通 HTTP 端口上响应 Let's Encrypt 的 HTTP-01 校验。"""
+        """响应 Let's Encrypt 的 HTTP-01 校验。
+
+        certbot --webroot 会把文件写到 <webroot>/.well-known/acme-challenge/<token>，
+        所以这里必须按这个标准布局去找，不能直接在 webroot 根下找。
+        """
         if not self.acme_dir or not re.fullmatch(r"[A-Za-z0-9_\-]+", token or ""):
             self._json(404, {"error": "not found"})
             return
-        f = Path(self.acme_dir) / token
-        if not f.is_file():
+        base = Path(self.acme_dir)
+        candidates = [
+            base / ".well-known" / "acme-challenge" / token,   # 标准 webroot 布局
+            base / token,                                      # 兼容直接平铺
+        ]
+        f = next((p for p in candidates if p.is_file()), None)
+        if f is None:
             self._json(404, {"error": "not found"})
             return
         body = f.read_bytes()
