@@ -23,7 +23,7 @@ LIVE="/etc/letsencrypt/live/$DOMAIN"
 echo "=== 0) 前置检查 ==="
 mkdir -p "$ACME_WEBROOT"
 if ! systemctl is-active --quiet vg2doc; then
-  echo "  ✗ vg2doc 服务没在运行"; exit 1
+  echo "  ! 服务当前不是 active（可能正因为证书权限/变量错误在重启），继续修复"
 fi
 if ! grep -q -- '--acme-dir' "$UNIT"; then
   echo "  ! systemd 单元没有 --acme-dir，补上"
@@ -48,24 +48,44 @@ else
     }
 fi
 
-echo "=== 2) 写入 TLS 参数并重启 ==="
-if grep -q -- '--tls-cert' "$UNIT"; then
-  echo "  单元里已有 TLS 参数，跳过"
-else
-  sed -i "s#--acme-dir \([^ ]*\)#--acme-dir \1 --tls-cert $LIVE/fullchain.pem --tls-key $LIVE/privkey.pem --tls-port 443#" "$UNIT"
-  systemctl daemon-reload
-  systemctl restart vg2doc
-  sleep 2
-fi
+echo "=== 2) 把证书复制到服务可读的位置 ==="
+# /etc/letsencrypt/{live,archive} 是 root-only（私钥不该全局可读），
+# 而服务以普通用户运行，读不到。所以由 root 复制一份给服务用，续期时钩子再刷新。
+CERTDIR="/opt/vg2doc/certs"
+SVC_USER="$(systemctl show -p User --value vg2doc 2>/dev/null || echo ubuntu)"
+SVC_USER="${SVC_USER:-ubuntu}"
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$CERTDIR"
+install -o "$SVC_USER" -g "$SVC_USER" -m 644 "$LIVE/fullchain.pem" "$CERTDIR/fullchain.pem"
+install -o "$SVC_USER" -g "$SVC_USER" -m 600 "$LIVE/privkey.pem"   "$CERTDIR/privkey.pem"
+echo "  已复制到 $CERTDIR（属主 $SVC_USER）"
 
-echo "=== 3) 续期钩子 ==="
-HOOK="/etc/letsencrypt/renewal-hooks/deploy/restart-vg2doc.sh"
+echo "=== 3) 写入 TLS 参数并重启 ==="
+if grep -q -- '--tls-cert' "$UNIT"; then
+  # 已写过，确保指向副本
+  sed -i "s#--tls-cert [^ ]* #--tls-cert $CERTDIR/fullchain.pem #; s#--tls-key [^ ]* #--tls-key $CERTDIR/privkey.pem #" "$UNIT"
+  echo "  单元里已有 TLS 参数，已更新为指向副本"
+else
+  sed -i "s#--acme-dir \([^ ]*\)#--acme-dir \1 --tls-cert $CERTDIR/fullchain.pem --tls-key $CERTDIR/privkey.pem --tls-port 443#" "$UNIT"
+  echo "  已写入 TLS 参数"
+fi
+systemctl daemon-reload
+systemctl restart vg2doc
+sleep 2
+
+echo "=== 4) 续期钩子（复制新证书 + 重启服务）==="
+HOOK="/etc/letsencrypt/renewal-hooks/deploy/refresh-vg2doc-cert.sh"
 mkdir -p "$(dirname "$HOOK")"
-printf '#!/bin/sh\nsystemctl restart vg2doc\n' > "$HOOK"
+cat > "$HOOK" <<EOF
+#!/bin/sh
+set -e
+install -o $SVC_USER -g $SVC_USER -m 644 $LIVE/fullchain.pem $CERTDIR/fullchain.pem
+install -o $SVC_USER -g $SVC_USER -m 600 $LIVE/privkey.pem   $CERTDIR/privkey.pem
+systemctl restart vg2doc
+EOF
 chmod +x "$HOOK"
 echo "  已装：$HOOK"
 
-echo "=== 4) 自检 ==="
+echo "=== 5) 自检 ==="
 systemctl is-active vg2doc
 curl -sk --max-time 10 -o /dev/null -w "  本地 HTTPS: %{http_code}\n" "https://127.0.0.1/health" || true
 curl -s  --max-time 10 -o /dev/null -w "  本地 HTTP : %{http_code}\n" "http://127.0.0.1/health" || true
