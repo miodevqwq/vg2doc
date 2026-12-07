@@ -79,14 +79,17 @@ class VisionClient:
         body = {
             "model": self.model,
             "stream": False,
-            "max_tokens": 300,
+            "max_tokens": 400,
             "messages": [
                 {
                     "role": "user",
                     "content": [
                         {
                             "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{data}", "detail": "low"},
+                            # 不要传 detail:"low"：DeepSeek 会真的降采样，
+                            # 小字（道具名/地名/按键提示）会糊；llama.cpp 忽略该字段。
+                            # 同一份代码因此在两边表现天差地别，别加回来。
+                            "image_url": {"url": f"data:image/jpeg;base64,{data}"},
                         },
                         {"type": "text", "text": PROMPT},
                     ],
