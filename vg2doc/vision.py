@@ -21,9 +21,16 @@ DEFAULT_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
 
 PROMPT = (
-    "这是一张游戏实机截图。只描述你直接看到的内容，不要推测剧情或攻略步骤。"
-    "用一句中文回答，尽量包含：所在场景、角色朝向或动作、画面里可见的交互物/敌人/道具，"
-    "以及任何显示出来的文字（道具名、地名、按键提示）。看不清就说得笼统些，不要编造。"
+    "这是一张游戏实机截图。只描述你直接看到的内容，不要推测剧情或攻略步骤。\n"
+    "输出要求（严格遵守）：\n"
+    "1. 一句话，不超过 30 个字，直接以「角色/敌人/物品/界面」开头，\n"
+    "   不要用「画面中」「画面显示」「这是一张」「图中可以看到」这类开场白。\n"
+    "2. 必须有具体锚点：朝向、动作、可交互物、屏幕上的文字。\n"
+    "   反例：画面中有一名角色站在通道里。\n"
+    "   正例：角色面对敞开的木门，右侧有燃烧的火把。\n"
+    "3. 看不清就说能看见的，不要编造。\n"
+    "4. 不要描述播放器界面：进度条、时间轴、播放按钮、字幕条本身、水印、B站 logo、弹幕。\n"
+    "   字幕只在内容有用时引用原文（如：字幕提示「贴墙走」），不要只说「下方有字幕」。"
 )
 
 # 水印/UP 主署名对攻略没用，清掉
@@ -33,10 +40,36 @@ _NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 播放器 UI：光说「下方有字幕」「画面有进度条」对读者是零信息，整句剔除。
+# 但引用字幕内容（「字幕提示贴墙走」）是有用的，要保留。
+_JUNK_CLAUSE_RE = re.compile(
+    r"进度条|时间轴|播放进度|播放按钮|播放控件|播放器|水印|bilibili|弹幕|画中画|加载图标",
+    re.IGNORECASE,
+)
+_SUB_RE = re.compile(r"字幕")
+_SUB_USEFUL_RE = re.compile(r"提示|写着|内容|字样|[「“\"'].{2,}[」”\"']")
+
+
+def _strip_junk_clauses(text: str) -> str:
+    parts = re.split(r"([，,；;。])", text)
+    out: list[str] = []
+    for i in range(0, len(parts), 2):
+        clause = (parts[i] or "").strip()
+        sep = parts[i + 1] if i + 1 < len(parts) else ""
+        if not clause:
+            continue
+        if _JUNK_CLAUSE_RE.search(clause):
+            continue
+        if _SUB_RE.search(clause) and not _SUB_USEFUL_RE.search(clause):
+            continue
+        out.append(clause + sep)
+    return re.sub(r"[，,；;。]+$", "", "".join(out)).strip()
+
 
 def _clean_desc(text: str) -> str:
     text = _NOISE_RE.sub("", text)
     text = re.sub(r"^(这是|这是一张)[^，。]*[，。]", "", text)
+    text = _strip_junk_clauses(text)
     text = re.sub(r"[，。；]{2,}", "，", text)
     return text.strip(" ，。；")
 

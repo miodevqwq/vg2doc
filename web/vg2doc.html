@@ -1193,9 +1193,12 @@ async function describeFrames(frames) {
     "2. 必须有具体锚点：朝向、动作、可交互物、屏幕上的文字。\n" +
     "   反例：画面中有一名角色站在通道里。\n" +
     "   正例：角色面对敞开的木门，右侧有燃烧的火把。\n" +
-    "3. 看不清就说能看见的，不要编造。";
+    "3. 看不清就说能看见的，不要编造。\n" +
+    "4. 不要描述播放器界面：进度条、时间轴、播放按钮、字幕条本身、水印、B站 logo、弹幕。\n" +
+    "   字幕只在内容有用时引用原文（如：字幕提示「贴墙走」），不要只说「下方有字幕」。";
 
   let done = 0;
+  let junkOnly = 0;   // 描述里只有播放器 UI（字幕条/进度条），剔完就没东西了
   const t0 = performance.now();
   for (const f of frames) {
     checkAbort();
@@ -1217,6 +1220,7 @@ async function describeFrames(frames) {
         }],
       }, c.visKey, { timeout: 120000 });
       f.desc = cleanDesc(resp.choices[0].message.content || "");
+      if (!f.desc) junkOnly++;
       done++;
     } catch (err) {
       if (String(err).includes("__ABORTED__")) throw err;
@@ -1227,8 +1231,31 @@ async function describeFrames(frames) {
     if ((done + 1) % 15 === 0) log(`  已标注 ${done}/${frames.length}`);
   }
   const dt = (performance.now() - t0) / 1000;
-  log(`视觉标注完成 ${done}/${frames.length}，用时 ${dt.toFixed(0)}s`);
+  log(`视觉标注完成 ${done}/${frames.length}，用时 ${dt.toFixed(0)}s` +
+      (junkOnly ? `（其中 ${junkOnly} 帧只描述了播放器 UI，已剔除，不参与配图）` : ""));
   return frames;
+}
+
+/* 播放器 UI 对读者是零信息，逐句剔除。
+   注意区分：光说「下方有字幕」是垃圾，但引用字幕内容（「字幕提示贴墙走」）是有用的。 */
+const JUNK_CLAUSE = /进度条|时间轴|播放进度|播放按钮|播放控件|播放器|水印|bilibili|弹幕|画中画|加载图标|loading/i;
+const SUB_MENTION = /字幕/;
+const SUB_USEFUL = /提示|写着|内容|字样|显示.{0,2}[「“"']|[「“"'].{2,}[」”"']/;
+
+function stripJunkClauses(text) {
+  const s = String(text || "");
+  // 按标点切句，保留分隔符
+  const parts = s.split(/([，,；;。])/);
+  const out = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const clause = (parts[i] || "").trim();
+    const sep = parts[i + 1] || "";
+    if (!clause) continue;
+    if (JUNK_CLAUSE.test(clause)) continue;
+    if (SUB_MENTION.test(clause) && !SUB_USEFUL.test(clause)) continue;
+    out.push(clause + sep);
+  }
+  return out.join("").replace(/[，,；;。]+$/, "").trim();
 }
 
 function cleanDesc(text) {
@@ -1245,6 +1272,8 @@ function cleanDesc(text) {
   for (let i = 0; i < 3; i++) s = s.replace(PREAMBLE, "").trim();
   // 「一名角色/角色」「身穿…的角色」这类主语也常是废话，保留后面真正的动作
   s = s.replace(/^一名(?:身穿[^，。；]{0,12}?的)?角色[，、]?/, "");
+  // 剔掉播放器 UI 之类的垃圾分句（进度条/字幕条/水印…）
+  s = stripJunkClauses(s);
   s = s.replace(/^[，。；]{2,}/g, "，");
   return s.replace(/^[，。；、\s]+|[，。；、\s]+$/g, "");
 }

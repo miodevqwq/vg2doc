@@ -33,7 +33,7 @@ const storage = { _d: {}, getItem(k) { return this._d[k] ?? null; }, setItem(k, 
 const api = new Function(
   "document", "window", "localStorage", "performance", "URL", "Blob", "File", "FormData", "fetch",
   "AudioContext", "OfflineAudioContext", "navigator", "location",
-  code + "\n;return { normalize };"
+  code + "\n;return { normalize, cleanDesc, stripJunkClauses };"
 )(
   documentStub, { open: () => null }, storage, { now: () => 0 },
   { createObjectURL: () => "x", revokeObjectURL() {} },
@@ -42,7 +42,7 @@ const api = new Function(
   function AudioContext() {}, function OfflineAudioContext() {},
   { userAgent: "node" }, { protocol: "file:", origin: "null" }
 );
-const { normalize } = api;
+const { normalize, cleanDesc } = api;
 
 let pass = 0, failed = 0;
 function ck(name, cond, extra) {
@@ -134,6 +134,31 @@ console.log("\n[C] 兜底图注不做 24 字硬截断");
   const caps = out.filter((s) => s.figureObj).map((s) => s.caption);
   ck("图注长度超过 24 字（没有被硬截断）", caps.every((c) => c.length > 24), caps[0] && caps[0].length);
   ck("图注不出现半个引号/半句", caps.every((c) => !/[“"][^”"]*$/.test(c)), caps[0]);
+}
+
+// ---------- 场景 D：播放器 UI 垃圾信息必须剔掉 ----------
+console.log("\n[D] 播放器 UI（字幕条/进度条/水印/弹幕）不该进图注");
+{
+  const cases = [
+    ["角色面对敞开的木门，右侧有燃烧的火把，下方有字幕", "角色面对敞开的木门，右侧有燃烧的火把"],
+    ["画面下方有字幕", ""],
+    ["画面有进度条", ""],
+    ["角色站在木梁上，下方有字幕，红色箭头指向下方", "角色站在木梁上，红色箭头指向下方"],
+    ["字幕提示「贴墙走」，角色悬挂在拱顶下方", "字幕提示「贴墙走」，角色悬挂在拱顶下方"],
+    ["角色站在圆形管道内，右下角有B站水印", "角色站在圆形管道内"],
+    ["角色面对标着345的铁栅栏门，地上散落干草", "角色面对标着345的铁栅栏门，地上散落干草"],
+    ["弹幕飘过，角色站在石砌走廊", "角色站在石砌走廊"],
+  ];
+  let bad = null;
+  for (const [inp, want] of cases) {
+    const got = cleanDesc(inp);
+    if (got !== want && !bad) bad = { inp, want, got };
+  }
+  ck("8 种 UI 垃圾句式都按预期处理", !bad, bad);
+
+  const all = cases.map(([i]) => cleanDesc(i)).join("");
+  ck("剔除后不残留「下方有字幕/有进度条/水印/弹幕」", !/下方有字幕|有进度条|水印|弹幕/.test(all), all);
+  ck("有内容的字幕引用被保留", cleanDesc("字幕提示「贴墙走」，角色悬挂").includes("贴墙走"));
 }
 
 console.log(`\n结果：${pass} 通过 / ${failed} 失败`);
