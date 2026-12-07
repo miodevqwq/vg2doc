@@ -1203,12 +1203,15 @@ async function describeFrames(frames) {
       const resp = await postJson(url, {
         model: c.visModel,
         stream: false,
-        max_tokens: 300,
+        max_tokens: 400,
         ...thinkingParam(c.visUrl, c.thinkVision),
         messages: [{
           role: "user",
           content: [
-            { type: "image_url", image_url: { url: f.dataUrl, detail: "low" } },
+            // 不要传 detail:"low"：DeepSeek 会真的把图降采样，
+            // 小字（道具名/地名/按键提示）直接糊掉；llama.cpp 之类则忽略该字段。
+            // 同样代码下，这个参数是「原生多模态反而不如 2B」的真正原因。
+            { type: "image_url", image_url: { url: f.dataUrl } },
             { type: "text", text: prompt },
           ],
         }],
@@ -1767,7 +1770,7 @@ $("testVis").addEventListener("click", async (e) => {
       stream: false, max_tokens: 80,
       ...thinkingOff(c.visUrl),
       messages: [{ role: "user", content: [
-        { type: "image_url", image_url: { url: cv.toDataURL("image/jpeg", 0.8), detail: "low" } },
+        { type: "image_url", image_url: { url: cv.toDataURL("image/jpeg", 0.8) } },
         { type: "text", text: "一句话描述这张图。" },
       ]}],
     }, c.visKey, { timeout: 120000 });
