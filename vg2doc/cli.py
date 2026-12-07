@@ -66,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     g5.add_argument("--api-key", default=os.environ.get("VG2DOC_API_KEY") or os.environ.get("DEEPSEEK_API_KEY"))
     g5.add_argument("--model", default=os.environ.get("VG2DOC_MODEL", outline_mod.DEFAULT_MODEL))
     g5.add_argument("--no-llm", action="store_true", help="不调用大模型，只做时间轴整理")
+    g5.add_argument("--no-think", action="store_true",
+                    help="成文时关闭思考模式（更快更省，配图/图注可能略糙）")
     g5.add_argument("--title", help="覆盖攻略标题")
     g5.add_argument("--lede", help="覆盖导语")
 
@@ -165,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
                 llm_key=args.api_key or "",
                 llm_model=args.model,
                 use_llm=not args.no_llm,
+                thinking=not args.no_think,
             )
             from .util import write_json
 

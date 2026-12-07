@@ -153,6 +153,14 @@
         <input id="noAuth" type="checkbox" style="width:auto">
         <span>解析服务后端不鉴权（自己部署时用，跳过人机验证）</span>
       </label>
+      <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
+        <input id="thinkOutline" type="checkbox" checked style="width:auto">
+        <span>成文时使用思考模式（配图/图注更准，更慢更贵）</span>
+      </label>
+      <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
+        <input id="thinkVision" type="checkbox" style="width:auto">
+        <span>看图时使用思考模式（几乎无收益，不建议开）</span>
+      </label>
 
       <hr class="divider">
       <div class="grid">
@@ -333,6 +341,7 @@ function checkAbort() {
 
 /* ---------- 配置持久化 ---------- */
 const CFG_KEYS = ["apiKey", "apiUrl", "llmModel", "visModel", "asrChunk", "resolverUrl", "noAuth",
+                  "thinkOutline", "thinkVision",
                   "llmUrl", "llmKey", "visUrl", "visKey", "asrUrl", "asrKey"];
 const CFG_DEFAULTS = {
   apiKey: "",
@@ -342,6 +351,8 @@ const CFG_DEFAULTS = {
   asrChunk: "115",
   resolverUrl: "",
   noAuth: "",
+  thinkOutline: "1",   // 成文默认开思考：配图/图注更准，代价是慢一些、贵一些
+  thinkVision: "",     // 看图默认关：60 次小调用，思考纯烧钱且几乎没有收益
   // 高级项：留空则回退到上面的共用值
   llmUrl: "",
   llmKey: "",
@@ -357,7 +368,12 @@ function loadCfg() {
     saved = JSON.parse(localStorage.getItem("vg2doc.cfg") || "{}");
   } catch (e) {}
   CFG_KEYS.forEach((k) => {
-    $(k).value = saved[k] !== undefined ? saved[k] : CFG_DEFAULTS[k] || "";
+    const el = $(k);
+    if (!el) return;
+    const v = saved[k] !== undefined ? saved[k] : CFG_DEFAULTS[k] || "";
+    // 复选框存的是 checked，不是 value —— 之前这里一律写 value，导致勾选状态存不住
+    if (el.type === "checkbox") el.checked = v === "1" || v === "on" || v === true;
+    else el.value = v;
   });
   // 从服务器打开时，默认就用当前源当解析服务（同源，免跨域）
   const loc = typeof location !== "undefined" ? location : null;
@@ -369,7 +385,11 @@ function loadCfg() {
 
 function saveCfg() {
   const obj = {};
-  CFG_KEYS.forEach((k) => (obj[k] = $(k).value.trim()));
+  CFG_KEYS.forEach((k) => {
+    const el = $(k);
+    if (!el) return;
+    obj[k] = el.type === "checkbox" ? (el.checked ? "1" : "") : el.value.trim();
+  });
   try {
     localStorage.setItem("vg2doc.cfg", JSON.stringify(obj));
   } catch (e) {}
@@ -399,6 +419,8 @@ function cfg() {
     asrChunk: Math.max(20, Math.min(120, parseInt(pick("asrChunk"), 10) || 115)),
     resolverUrl: pick("resolverUrl").replace(/\/+$/, ""),
     noAuth: !!($("noAuth") && $("noAuth").checked),
+    thinkOutline: !!($("thinkOutline") && $("thinkOutline").checked),
+    thinkVision: !!($("thinkVision") && $("thinkVision").checked),
   };
 }
 
@@ -412,6 +434,14 @@ function chatUrl(base) {
    显式关掉。换别家接口时不带这个参数，免得对方 400。 */
 function thinkingOff(base) {
   return /(^|\.)deepseek\.com/i.test(base || "") ? { thinking: { type: "disabled" } } : {};
+}
+
+/* 按需开启思考。DeepSeek 默认就是开的，所以我们总是显式下发。
+   换别家接口不带这个参数，免得对方 400。 */
+function thinkingParam(base, want) {
+  return /(^|\.)deepseek\.com/i.test(base || "")
+    ? { thinking: { type: want ? "enabled" : "disabled" } }
+    : {};
 }
 
 /* ---------- 带超时的 JSON 请求 ---------- */
@@ -1169,7 +1199,7 @@ async function describeFrames(frames) {
         model: c.visModel,
         stream: false,
         max_tokens: 300,
-        ...thinkingOff(c.visUrl),
+        ...thinkingParam(c.visUrl, c.thinkVision),
         messages: [{
           role: "user",
           content: [
@@ -1259,12 +1289,14 @@ async function callLlm(user) {
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: user },
     ],
-    // 结构化是纯抽取任务，关掉思考：DeepSeek 默认开思考，
-    // 实测思考 token 能占到输出的八成，纯浪费。
-    ...thinkingOff(c.llmUrl),
+    // 成文是唯一值得开思考的地方：要把步骤对齐到分段、给每步挑图、再依据画面写图注，
+    // 属于多步交叉推理。默认开启（可在「高级」里关）。
+    ...thinkingParam(c.llmUrl, c.thinkOutline),
     response_format: { type: "json_object" },
-    max_tokens: 8000,
-  }, c.llmKey, { timeout: 300000 });
+    // 开思考后输出会大很多（实测一次约 1.5 万 token，八成是思考），
+    // max_tokens 必须给足，否则会被截断成半截 JSON。
+    max_tokens: c.thinkOutline ? 24000 : 8000,
+  }, c.llmKey, { timeout: 600000 });
   const choice = resp.choices[0];
   if (choice.finish_reason === "length") throw new Error("输出被截断");
   const content = choice.message.content || "";

@@ -92,10 +92,14 @@ def _extract_json(text: str) -> dict:
 
 
 class LLM:
-    def __init__(self, base: str, api_key: str, model: str):
+    def __init__(self, base: str, api_key: str, model: str, thinking: bool = True):
         self.base = base.rstrip("/")
         self.api_key = api_key
         self.model = model
+        # 成文值得开思考（多步交叉推理：对齐分段、挑图、依据画面写图注）；
+        # 换别家接口时不下发这个参数，避免 400。
+        self.thinking = thinking
+        self.is_deepseek = "deepseek.com" in self.base
 
     def chat_json(self, system: str, user: str, retries: int = 3) -> dict:
         payload = {
@@ -104,10 +108,14 @@ class LLM:
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            "temperature": 0.3,
             "response_format": {"type": "json_object"},
-            "max_tokens": 8000,
+            # 开思考后输出会大很多，给足 max_tokens 免得半截 JSON 被截断
+            "max_tokens": 24000 if (self.is_deepseek and self.thinking) else 8000,
         }
+        if self.is_deepseek:
+            payload["thinking"] = {"type": "enabled" if self.thinking else "disabled"}
+        else:
+            payload["temperature"] = 0.3
         last_exc: Exception | None = None
         for attempt in range(retries):
             try:
@@ -277,6 +285,7 @@ def build_storyboard(
     llm_key: str,
     llm_model: str,
     use_llm: bool = True,
+    thinking: bool = True,
 ) -> dict:
     segments = transcript["segments"]
     duration = float(meta.get("duration") or transcript.get("duration") or 0)
@@ -293,7 +302,7 @@ def build_storyboard(
                 if not step.get("caption"):
                     step["caption"] = ""
     else:
-        client = LLM(llm_base, llm_key, llm_model)
+        client = LLM(llm_base, llm_key, llm_model, thinking=thinking)
         chunks = _chunks(segments)
         log(f"  LLM 分段：{len(chunks)} 个上下文块，模型 {llm_model}")
 
