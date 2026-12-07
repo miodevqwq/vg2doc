@@ -78,6 +78,8 @@
   ol.steps li.done .dot{background:var(--ok)}
   ol.steps li.fail{color:var(--err)}
   ol.steps li.fail .dot{background:var(--err)}
+  ol.steps li.skipped{color:var(--ink3); text-decoration:line-through}
+  ol.steps li.skipped .dot{background:var(--rule)}
   @keyframes pulse{50%{opacity:.35}}
   pre#log{
     margin:14px 0 0; padding:12px 14px; background:#211f1c; color:#cfc9bc;
@@ -152,6 +154,10 @@
       <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:12px">
         <input id="noAuth" type="checkbox" style="width:auto">
         <span>解析服务后端不鉴权（自己部署时用，跳过人机验证）</span>
+      </label>
+      <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
+        <input id="onePass" type="checkbox" checked style="width:auto">
+        <span>图文同模型时一次成文（省 token，图注直接对着原图写）</span>
       </label>
       <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
         <input id="thinkOutline" type="checkbox" checked style="width:auto">
@@ -325,7 +331,7 @@ const STEP_LABEL = {
 function setStep(key, status) {
   const li = document.querySelector(`#steps li[data-k="${key}"]`);
   if (!li) return;
-  li.classList.remove("active", "done", "fail");
+  li.classList.remove("active", "done", "fail", "skipped");
   if (status) li.classList.add(status);
   // 正在跑的那一步同步到标签页标题
   if (status === "active") {
@@ -337,7 +343,7 @@ function setStep(key, status) {
 
 function resetSteps() {
   document.querySelectorAll("#steps li").forEach((li) => {
-    li.classList.remove("active", "done", "fail");
+    li.classList.remove("active", "done", "fail", "skipped");
   });
 }
 
@@ -364,7 +370,7 @@ function checkAbort() {
 
 /* ---------- 配置持久化 ---------- */
 const CFG_KEYS = ["apiKey", "apiUrl", "llmModel", "visModel", "asrChunk", "resolverUrl", "noAuth",
-                  "thinkOutline", "thinkVision", "autoStart",
+                  "thinkOutline", "thinkVision", "autoStart", "onePass",
                   "llmUrl", "llmKey", "visUrl", "visKey", "asrUrl", "asrKey"];
 const CFG_DEFAULTS = {
   apiKey: "",
@@ -377,6 +383,7 @@ const CFG_DEFAULTS = {
   thinkOutline: "1",   // 成文默认开思考：配图/图注更准，代价是慢一些、贵一些
   thinkVision: "",     // 看图默认关：60 次小调用，思考纯烧钱且几乎没有收益
   autoStart: "1",      // 读完链接自动开始生成（长视频用户会切走）
+  onePass: "1",        // 图文同模型时，一次调用直接产出攻略（更省 token、细节不丢）
   // 高级项：留空则回退到上面的共用值
   llmUrl: "",
   llmKey: "",
@@ -445,7 +452,20 @@ function cfg() {
     noAuth: !!($("noAuth") && $("noAuth").checked),
     thinkOutline: !!($("thinkOutline") && $("thinkOutline").checked),
     thinkVision: !!($("thinkVision") && $("thinkVision").checked),
+    onePass: !!($("onePass") && $("onePass").checked),
   };
+}
+
+/* 图文同模型时才能一次调用搞定：把解说和候选截图一起丢进去，
+   让它直接产出结构化攻略。不同模型/不同接口就没法合并。 */
+function canOnePass() {
+  const c = cfg();
+  if (!c.onePass) return false;
+  if (!c.visModel || !c.llmModel) return false;
+  if (c.visModel !== c.llmModel) return false;
+  if (chatUrl(c.visUrl) !== chatUrl(c.llmUrl)) return false;
+  if ((c.visKey || "") !== (c.llmKey || "")) return false;
+  return true;
 }
 
 function chatUrl(base) {
@@ -1344,16 +1364,23 @@ const SYSTEM_PROMPT =
 "9. 章节划分要细一些：一段连续的游玩目标就单独成章，不要把所有内容压成一两章。\n" +
 "10. 只输出 JSON，不要解释，也不要代码块标记。";
 
-function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps, noTranscript) {
+function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps, noTranscript, inlineImages) {
   const intro = noTranscript
     ? `下面是视频《${title}》**没有语音解说**，每一行是「某个时间点的画面内容」，` +
       `格式为 \`[段落号] 时间 画面里有什么\`。请**仅凭画面**推断玩家在做什么、下一步该干什么。\n`
     : `下面是视频《${title}》的解说稿，每行格式为 \`[段落号] 时间 内容\`。\n`;
+  const imgNote = inlineImages
+    ? `\n下面直接附了这一段候选截图的**原图**，每张图前面标着它的帧号和时间（如 \`[F0012] 0:52\`）。\n` +
+      `你能直接看到画面，所以：\n` +
+      `- 选图要看真实画面，不要只凭解说猜；\n` +
+      `- caption 必须描述**你选中的那张图里真实可见的东西**，这样图和图注才不会对不上；\n` +
+      `- figure 只能填下面出现过的帧号。\n`
+    : "";
   return (
     intro +
     `总时长 ${Math.floor(duration / 60)} 分 ${Math.round(duration % 60)} 秒。` +
     `**这一段最多只输出 ${maxSteps} 个步骤**，宁可粗一点也不要超。\n\n` +
-    transcriptText + "\n" + framesText + "\n" +
+    transcriptText + "\n" + imgNote + framesText + "\n" +
     (noTranscript
       ? "注意：没有解说，所以步骤正文要基于画面能看出来的事实来写，" +
         "不要编造解说里没有的机制或数值；拿不准就写得笼统些。\n"
@@ -1412,28 +1439,57 @@ async function callLlm(user) {
   return extractJson(content);
 }
 
+/* 一次成文：把解说 + 候选截图原图一起发给同一个多模态模型，
+   让它直接产出结构化攻略。相比"先逐帧转文字、再读文字写攻略"，
+   少了中间那层信息损失，也省掉 N 次逐帧调用的输出 token。 */
+async function callLlmWithImages(userText, imgs) {
+  const c = cfg();
+  if (!c.llmKey) throw new Error("未配置 API Key");
+  const content = [{ type: "text", text: userText }];
+  for (const f of imgs) {
+    content.push({ type: "text", text: `[F${f.id}] ${fmtTime(f.t)}` });
+    content.push({ type: "image_url", image_url: { url: f.dataUrl } });
+  }
+  const resp = await postJson(chatUrl(c.llmUrl), {
+    model: c.llmModel,
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content },
+    ],
+    ...thinkingParam(c.llmUrl, c.thinkOutline),
+    response_format: { type: "json_object" },
+    max_tokens: c.thinkOutline ? 24000 : 8000,
+  }, c.llmKey, { timeout: 600000 });
+  const choice = resp.choices[0];
+  if (choice.finish_reason === "length") throw new Error("输出被截断");
+  const body = choice.message.content || "";
+  if (!body.trim()) throw new Error("模型返回了空内容");
+  return extractJson(body);
+}
+
 async function buildOutline() {
   const dur = state.duration;
   const frames = state.frames;
   const title = $("title").value.trim() || state.title;
 
-  // 没有语音解说时，用「画面描述」当解说：每帧一段，时间取帧时间。
-  // 这样后面的分块、挑图、渲染逻辑完全复用，不用写第二套。
+  // 没有语音解说时，用「画面」当解说来源。
+  // 两段式下用逐帧描述当文字；一次成文下没有描述，就按帧时间造分段，
+  // 反正模型看的是原图。
   let segs = state.segments;
   const noTranscript = !segs || !segs.length;
   if (noTranscript) {
-    const usable = frames.filter((f) => f.desc);
-    if (!usable.length) {
-      throw new Error("既没有语音解说，也没有可用的画面描述（视觉接口可能没配置或不可用），无法生成攻略。");
+    const useFrames = canOnePass() ? frames : frames.filter((f) => f.desc);
+    if (!useFrames.length) {
+      throw new Error("既没有语音解说，也没有可用的画面（视觉接口可能没配置或不可用），无法生成攻略。");
     }
-    segs = usable.map((f, i) => ({
+    segs = useFrames.map((f, i) => ({
       i,
       start: f.t,
-      end: (i + 1 < usable.length ? usable[i + 1].t : Math.min(dur, f.t + 6)),
-      text: f.desc,
+      end: (i + 1 < useFrames.length ? useFrames[i + 1].t : Math.min(dur, f.t + 6)),
+      text: f.desc || `（第 ${i + 1} 张画面，${fmtTime(f.t)}）`,
       synthetic: true,
     }));
-    log(`没有语音，改用 ${segs.length} 条画面描述来组织攻略`);
+    log(`没有语音，改用 ${segs.length} 条画面来组织攻略`);
   }
 
   // 按字符预算分块
@@ -1445,15 +1501,40 @@ async function buildOutline() {
   }
   if (start < segs.length) chunks.push([start, segs.length]);
   if (!chunks.length) chunks.push([0, segs.length]);
-  log(`结构化：${chunks.length} 个上下文块`);
+
+  const onePass = canOnePass();
+  log(onePass
+    ? `结构化：${chunks.length} 个上下文块（一次成文：图文同模型，直接看图写）`
+    : `结构化：${chunks.length} 个上下文块`);
+
+  // 每个块挑一批候选帧（按分数优先），给一次成文用
+  const MAX_IMGS = 10;
+  function chunkFrames(lo, hi) {
+    const inWin = frames.filter((f) => f.t >= lo - 2 && f.t <= hi + 2);
+    const pool = inWin.length ? inWin : frames;
+    return pool.slice().sort((a, b) => b.score - a.score).slice(0, MAX_IMGS)
+               .sort((a, b) => a.t - b.t);
+  }
 
   async function outlineRange(a, b, depth) {
     depth = depth || 0;
     const spanSec = segs[b - 1].end - segs[a].start;
     const maxSteps = Math.max(6, Math.min(20, Math.floor(spanSec / 25) + 2));
     const transcriptText = segs.slice(a, b).map((s) => `[${s.i}] ${fmtTime(s.start)} ${s.text}`).join("\n");
-    const fb = framesBlock(frames, segs[a].start, segs[b - 1].end);
     try {
+      if (onePass) {
+        const imgs = chunkFrames(segs[a].start, segs[b - 1].end);
+        if (imgs.length) {
+          const res = await callLlmWithImages(
+            buildUserPrompt(title, dur, transcriptText, "", maxSteps, noTranscript, true),
+            imgs
+          );
+          return res.chapters || [];
+        }
+        // 这块一张候选图都没有，退回纯文本
+        log(`  [${a}-${b}] 没有候选截图，这块按纯文本处理`);
+      }
+      const fb = framesBlock(frames, segs[a].start, segs[b - 1].end);
       const res = await callLlm(buildUserPrompt(title, dur, transcriptText, fb, maxSteps, noTranscript));
       return res.chapters || [];
     } catch (err) {
@@ -1773,9 +1854,17 @@ async function runPipeline() {
     setStep("frames", "done");
 
     // 4. 视觉
-    setStep("vision", "active");
-    state.frames = await describeFrames(state.frames);
-    setStep("vision", "done");
+    // 图文同模型时不需要单独跑一遍"逐帧转文字"：成文那一步直接把原图发给它。
+    // 这样省掉 N 次调用的输出 token，也避免"描述→再读描述"的信息损失。
+    const onePass = canOnePass();
+    if (onePass) {
+      setStep("vision", "skipped");
+      log("视觉标注：跳过（图文同模型，成文时直接看原图）");
+    } else {
+      setStep("vision", "active");
+      state.frames = await describeFrames(state.frames);
+      setStep("vision", "done");
+    }
 
     // 5. 结构化
     setStep("outline", "active");

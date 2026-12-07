@@ -68,6 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
     g5.add_argument("--no-llm", action="store_true", help="不调用大模型，只做时间轴整理")
     g5.add_argument("--no-think", action="store_true",
                     help="成文时关闭思考模式（更快更省，配图/图注可能略糙）")
+    g5.add_argument("--no-one-pass", action="store_true",
+                    help="关闭「一次成文」（图文同模型时默认开启：直接看图写，省 token 且细节不丢）")
     g5.add_argument("--title", help="覆盖攻略标题")
     g5.add_argument("--lede", help="覆盖导语")
 
@@ -133,7 +135,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.stop_after == "frames":
             return 0
 
-        if not args.no_vision:
+        # 图文同模型时跳过逐帧标注：成文那一步直接把原图发给模型。
+        same_model = (args.vision_model or "") == (args.model or "")
+        if same_model and not args.no_vision and not args.no_one_pass:
+            log("[4/6] 视觉标注 —— 跳过（图文同模型，成文时直接看图）")
+        elif not args.no_vision:
             log("[4/6] 视觉标注")
             try:
                 frame_data = vision_mod.annotate(
@@ -159,6 +165,12 @@ def main(argv: list[str] | None = None) -> int:
             storyboard = read_json(storyboard_path)
             log("  复用已有 storyboard")
         else:
+            # 视觉模型和成文模型是同一个时，可以跳过「逐帧转文字」，
+            # 直接把原图和讲解一起发给它，省 token 且细节不丢。
+            same_model = (args.vision_model or "") == (args.model or "") and not args.no_vision
+            one_pass = same_model and not args.no_one_pass
+            if one_pass:
+                log("  一次成文：图文同模型，跳过逐帧标注，成文时直接看图")
             storyboard = outline_mod.build_storyboard(
                 meta,
                 transcript,
@@ -168,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
                 llm_model=args.model,
                 use_llm=not args.no_llm,
                 thinking=not args.no_think,
+                one_pass=one_pass,
+                image_max_side=args.vision_max_side,
             )
             from .util import write_json
 

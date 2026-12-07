@@ -15,6 +15,8 @@ import urllib.error
 import urllib.request
 
 from .util import StepError, log, warn
+from .util import hhmmss
+from pathlib import Path
 
 DEFAULT_BASE = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
@@ -92,7 +94,8 @@ def _extract_json(text: str) -> dict:
 
 
 class LLM:
-    def __init__(self, base: str, api_key: str, model: str, thinking: bool = True):
+    def __init__(self, base: str, api_key: str, model: str, thinking: bool = True,
+                 image_max_side: int = 640):
         self.base = base.rstrip("/")
         self.api_key = api_key
         self.model = model
@@ -100,14 +103,12 @@ class LLM:
         # 换别家接口时不下发这个参数，避免 400。
         self.thinking = thinking
         self.is_deepseek = "deepseek.com" in self.base
+        self.image_max_side = image_max_side
 
-    def chat_json(self, system: str, user: str, retries: int = 3) -> dict:
+    def _payload(self, messages: list[dict]) -> dict:
         payload = {
             "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+            "messages": messages,
             "response_format": {"type": "json_object"},
             # 开思考后输出会大很多，给足 max_tokens 免得半截 JSON 被截断
             "max_tokens": 24000 if (self.is_deepseek and self.thinking) else 8000,
@@ -116,15 +117,25 @@ class LLM:
             payload["thinking"] = {"type": "enabled" if self.thinking else "disabled"}
         else:
             payload["temperature"] = 0.3
+        return payload
+
+    def _send(self, payload: dict) -> dict:
+        resp = _post_json(f"{self.base}/chat/completions", payload, self.api_key)
+        choice = resp["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise StepError("输出被截断（finish_reason=length），需要更小的分段")
+        content = choice["message"]["content"]
+        return _extract_json(content)
+
+    def chat_json(self, system: str, user: str, retries: int = 3) -> dict:
+        payload = self._payload([
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ])
         last_exc: Exception | None = None
         for attempt in range(retries):
             try:
-                resp = _post_json(f"{self.base}/chat/completions", payload, self.api_key)
-                choice = resp["choices"][0]
-                if choice.get("finish_reason") == "length":
-                    raise StepError("输出被截断（finish_reason=length），需要更小的分段")
-                content = choice["message"]["content"]
-                return _extract_json(content)
+                return self._send(payload)
             except urllib.error.HTTPError as exc:
                 body = exc.read().decode("utf-8", "replace")[:400]
                 last_exc = StepError(f"LLM 接口 {exc.code}：{body}")
@@ -135,6 +146,45 @@ class LLM:
             except Exception as exc:  # 网络抖动/JSON 截断
                 last_exc = exc
             time.sleep(1.5 * (attempt + 1))
+        raise StepError(f"LLM 调用失败：{last_exc}")
+
+
+    def chat_json_images(self, system: str, user: str,
+                         images: list[tuple[str, bytes]], retries: int = 3) -> dict:
+        """一次成文：把解说和候选截图原图一起发过去。
+
+        相比"先逐帧转文字、再读文字写攻略"，少了中间那层信息损失，
+        也省掉 N 次逐帧调用的输出 token。
+        """
+        import base64
+
+        content: list[dict] = [{"type": "text", "text": user}]
+        for label, raw in images:
+            content.append({"type": "text", "text": label})
+            b64 = base64.b64encode(raw).decode("ascii")
+            # 不传 detail：DeepSeek 会按 low 降采样，小字全糊
+            content.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+            })
+        payload = self._payload([
+            {"role": "system", "content": system},
+            {"role": "user", "content": content},
+        ])
+        last_exc: Exception | None = None
+        for attempt in range(retries):
+            try:
+                return self._send(payload)
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", "replace")[:400]
+                last_exc = StepError(f"LLM 接口 {exc.code}：{body}")
+                if exc.code in (401, 403):
+                    raise last_exc
+            except StepError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                time.sleep(1.5 * (attempt + 1))
         raise StepError(f"LLM 调用失败：{last_exc}")
 
 
@@ -286,6 +336,8 @@ def build_storyboard(
     llm_model: str,
     use_llm: bool = True,
     thinking: bool = True,
+    one_pass: bool = False,
+    image_max_side: int = 640,
 ) -> dict:
     segments = transcript["segments"]
     duration = float(meta.get("duration") or transcript.get("duration") or 0)
@@ -321,9 +373,33 @@ def build_storyboard(
                 if not step.get("caption"):
                     step["caption"] = ""
     else:
-        client = LLM(llm_base, llm_key, llm_model, thinking=thinking)
+        client = LLM(llm_base, llm_key, llm_model, thinking=thinking,
+                     image_max_side=image_max_side)
         chunks = _chunks(segments)
-        log(f"  LLM 分段：{len(chunks)} 个上下文块，模型 {llm_model}")
+        log(f"  LLM 分段：{len(chunks)} 个上下文块，模型 {llm_model}"
+            + ("（一次成文：直接看图写）" if one_pass else ""))
+
+        work_dir = Path(frames["frames"][0]["file"]).parent if frames.get("frames") else None
+
+        def _chunk_images(lo: float, hi: float, limit: int = 10):
+            """挑这一段的候选帧（按分数优先），读成 JPEG 字节。"""
+            from .vision import _downscale
+
+            pool = [f for f in frames["frames"] if lo - 2 <= f["t"] <= hi + 2]
+            if not pool:
+                pool = list(frames["frames"])
+            pool = sorted(pool, key=lambda f: -f.get("score", 0))[:limit]
+            pool.sort(key=lambda f: f["t"])
+            out = []
+            for f in pool:
+                p = Path(f["file"])
+                if not p.is_absolute() and work_dir:
+                    p = work_dir / p.name
+                try:
+                    out.append((f"[F{f['id']}] {hhmmss(f['t'])}", _downscale(p, image_max_side)))
+                except Exception:
+                    continue
+            return out
 
         def outline_range(start: int, end: int, depth: int = 0) -> list[dict]:
             span = end - start
@@ -367,6 +443,12 @@ def build_storyboard(
                 ),
             )
             try:
+                if one_pass:
+                    imgs = _chunk_images(segments[start]["start"], segments[end - 1]["end"])
+                    if imgs:
+                        result = client.chat_json_images(SYSTEM_PROMPT, user, imgs)
+                        return result.get("chapters") or []
+                    warn(f"  [{start}-{end}] 没有可用的候选截图，这块按纯文本处理")
                 result = client.chat_json(SYSTEM_PROMPT, user)
                 return result.get("chapters") or []
             except StepError as exc:
