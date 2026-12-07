@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from .util import StepError, log, probe_duration, read_json, run, warn, write_json, ffmpeg
 
@@ -16,8 +17,25 @@ def is_url(src: str) -> bool:
     return bool(re.match(r"^https?://", src.strip(), re.I))
 
 
+def page_no(src: str) -> int:
+    """从链接里取分P序号：?p=3 / ?page=3，缺省 1。"""
+    try:
+        qs = parse_qs(urlparse(src.strip()).query)
+    except Exception:
+        return 1
+    for key in ("p", "page"):
+        for v in qs.get(key) or []:
+            try:
+                n = int(str(v).strip())
+                if n >= 1:
+                    return n
+            except (TypeError, ValueError):
+                pass
+    return 1
+
+
 def _ydl_opts(work: Path, max_height: int, cookies_from_browser, cookies_file,
-              ipv6: bool = False, prefer_avc: bool = False):
+              ipv6: bool = False, prefer_avc: bool = False, page: int = 1):
     # 浏览器只能解 H.264。B 站同一分辨率通常同时有 avc1 和 hev1 两路，
     # 指定 prefer_avc 就能拿到能直接在 <video> 里播的那一路。
     if prefer_avc:
@@ -34,7 +52,10 @@ def _ydl_opts(work: Path, max_height: int, cookies_from_browser, cookies_file,
         "outtmpl": str(work / "video.%(ext)s"),
         "format": fmt,
         "merge_output_format": "mp4",
-        "noplaylist": True,
+        # B 站多P视频在 yt-dlp 眼里是 playlist。带 ?p=N 时要取第 N 个，
+        # 不能一味 noplaylist，否则永远只拿 P1。
+        "noplaylist": page <= 1,
+        **({"playlist_items": str(page)} if page > 1 else {}),
         "quiet": True,
         "no_warnings": True,
         "socket_timeout": 20,
@@ -94,7 +115,8 @@ def _download(url: str, work: Path, max_height: int, cookies_from_browser, cooki
     for idx, height in enumerate(heights):
         if idx > 0:
             log(f"  改用 {height}p 重试…")
-        opts = _ydl_opts(work, height, cookies_from_browser, cookies_file, ipv6, prefer_avc)
+        opts = _ydl_opts(work, height, cookies_from_browser, cookies_file, ipv6,
+                         prefer_avc, page=page_no(url))
         with yt_dlp.YoutubeDL(opts) as ydl:
             try:
                 info = ydl.extract_info(url, download=True)

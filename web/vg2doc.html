@@ -723,7 +723,15 @@ async function resolveViaService(pageUrl) {
   if (!r || r.code !== 0 || !r.url) {
     throw new Error("取直链失败：" + ((r && (r.error || r.code)) || "无返回"));
   }
-  return { mediaUrl: r.url, bvid: r.bvid, pageUrl, title: r.title, duration: r.duration || 0 };
+  const page = r.page || 1;
+  const pages = r.pages || 1;
+  if (pages > 1) {
+    log(`这是分P视频，已取 P${page}/${pages}${page === 1 && !/\bp=|\bpage=/.test(pageUrl) ? "（链接没带 ?p=，默认取 P1）" : ""}`);
+  }
+  return {
+    mediaUrl: r.url, bvid: r.bvid, pageUrl, title: r.title,
+    duration: r.duration || 0, page, pages,
+  };
 }
 
 /* 重新取一条全新签名的直链（B 站 CDN 对同一签名 URL 有频率限制，换新的就绕开了） */

@@ -296,11 +296,14 @@ def _json_get(url: str) -> dict:
         raise BiliError(f"B 站返回的不是 JSON（可能被风控）：{head}")
 
 
-def _bvid_from(page: str) -> str:
-    """从链接或它的 302 Location 里认出 BV 号，全程不碰 bilibili 的 HTML 页面。"""
+def _bvid_from(page: str) -> tuple[str, str]:
+    """从链接或它的 302 Location 里认出 BV 号，全程不碰 bilibili 的 HTML 页面。
+
+    返回 (bvid, 最终链接)，最终链接用于取分P参数（b23.tv 短链会把它藏在 Location 里）。
+    """
     m = re.search(r"BV[0-9A-Za-z]{10}", page)
     if m:
-        return m.group(0)
+        return m.group(0), page
     try:
         _get(page, follow=False, timeout=15)
         raise BiliError("链接没有跳转到视频页")
@@ -309,7 +312,7 @@ def _bvid_from(page: str) -> str:
             loc = exc.headers.get("Location", "") or ""
             m = re.search(r"BV[0-9A-Za-z]{10}", loc)
             if m:
-                return m.group(0)
+                return m.group(0), loc
             raise BiliError(f"跳转目标里没有 BV 号：{loc[:120]}")
         raise BiliError(f"打开链接失败：HTTP {exc.code}")
     except BiliError:
@@ -318,29 +321,63 @@ def _bvid_from(page: str) -> str:
         raise BiliError(f"打开链接失败：{exc}")
 
 
+def _page_no_from(page: str) -> int:
+    """取出分P序号：?p=3 / &p=3 / ?page=3，缺省为 1。"""
+    try:
+        qs = parse_qs(urlparse(page).query)
+    except Exception:
+        return 1
+    for key in ("p", "page"):
+        vals = qs.get(key) or []
+        if vals:
+            try:
+                n = int(str(vals[0]).strip())
+                return n if n >= 1 else 1
+            except (TypeError, ValueError):
+                pass
+    return 1
+
+
 def bili_resolve(page: str, fresh: bool = False) -> dict:
     """贴一个 B 站链接，返回 {code,bvid,cid,title,duration,url}。
 
-    url 每次重新签名；标题/时长/cid 才缓存。
+    支持分P：链接带 ?p=N 就取第 N P，否则取 P1。
+    url 每次重新签名；标题/时长/cid 才缓存（缓存键是 bvid:pN，不能只用 bvid，
+    否则同一个视频的不同 P 会互相污染）。
     """
     _ensure_buvid()
-    bvid = _bvid_from(page)
+    bvid, final_page = _bvid_from(page)
+    pno = _page_no_from(page) if "?" in page else 1
+    # 短链把参数藏在跳转目标里，这里补一次
+    if pno == 1 and final_page != page:
+        pno = _page_no_from(final_page)
+    cache_key = f"{bvid}:p{pno}"
 
     now = time.time()
     meta = None
     with _META_LOCK:
-        hit = _META.get(bvid)
+        hit = _META.get(cache_key)
         if hit and not fresh and now - hit[0] < _META_TTL:
             meta = hit[1]
 
     if meta is None:
-        cid, title, duration = "", "", 0
+        cid, title, duration, part_title = "", "", 0, ""
+        pages: list = []
         try:
             view = _json_get(f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}")
             if view.get("code") == 0:
-                cid = str(view["data"]["cid"])
-                title = view["data"].get("title", "")
-                duration = view["data"].get("duration", 0)
+                data = view["data"]
+                title = data.get("title", "")
+                pages = data.get("pages") or []
+                if pages:
+                    idx = min(max(pno, 1), len(pages)) - 1
+                    pg = pages[idx]
+                    cid = str(pg.get("cid"))
+                    duration = pg.get("duration", 0)
+                    part_title = str(pg.get("part") or "")
+                else:                     # 单P：直接用顶层字段
+                    cid = str(data.get("cid") or "")
+                    duration = data.get("duration", 0)
             else:
                 log(f"view 返回 {view.get('code')}，改用 pagelist")
         except BiliError as exc:
@@ -350,14 +387,32 @@ def bili_resolve(page: str, fresh: bool = False) -> dict:
             pl = _json_get(f"https://api.bilibili.com/x/player/pagelist?bvid={bvid}")
             if pl.get("code") != 0 or not pl.get("data"):
                 raise BiliError(f"pagelist 也失败：{pl.get('message')}")
-            first = pl["data"][0]
-            cid = str(first["cid"])
-            duration = first.get("duration", 0)
-            title = title or str(first.get("part", "")).replace(".mp4", "")
+            pages = pl["data"]
+            idx = min(max(pno, 1), len(pages)) - 1
+            pg = pages[idx]
+            cid = str(pg["cid"])
+            duration = pg.get("duration", 0)
+            part_title = str(pg.get("part") or "")
+            title = title or part_title.replace(".mp4", "")
 
-        meta = {"bvid": bvid, "cid": cid, "title": title, "duration": duration}
+        total = len(pages)
+        if pno > total and total:
+            raise BiliError(f"这个视频只有 {total} 个分P，没有 P{pno}")
+
+        # 多P时把分P名拼进标题，否则下载出来的文件名全都一样。
+        # 但分P名常常就是视频标题本身（或它的截断），这时拼上去只会重复，跳过。
+        display = title
+        if total > 1:
+            pt = part_title.strip()
+            redundant = (not pt) or pt == title or pt in title or title in pt
+            display = title if redundant else f"{title} · P{pno} {pt}"
+
+        meta = {
+            "bvid": bvid, "cid": cid, "title": display, "duration": duration,
+            "page": pno, "pages": total,
+        }
         with _META_LOCK:
-            _META[bvid] = (now, meta)
+            _META[cache_key] = (now, meta)
 
     # qn=64 → 720p；platform=html5 + fnval=1 → 单文件 MP4（H.264，浏览器能解）
     play = _json_get(
@@ -376,6 +431,8 @@ def bili_resolve(page: str, fresh: bool = False) -> dict:
         "cid": meta["cid"],
         "title": meta["title"],
         "duration": meta["duration"],
+        "page": meta.get("page", 1),
+        "pages": meta.get("pages", 1),
         "url": durl[0]["url"],
     }
 
