@@ -244,8 +244,12 @@ def transcribe(
         )
         source = f"whisper:{whisper_model}"
 
+    # 没有语音解说的攻略视频很常见（纯字幕/纯画面+BGM）。
+    # 这里不当失败：返回空 segments，后面会退化成"按画面组织"。
     if not segments:
-        raise StepError("没有拿到任何转写内容。")
+        log("  没有拿到语音内容。这类视频（纯字幕/纯画面）也支持，稍后用画面来组织攻略。")
+        segments = []
+        source = source or "none"
 
     data = {
         "source": source,

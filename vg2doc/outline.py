@@ -32,12 +32,12 @@ SYSTEM_PROMPT = """你是一位老派游戏攻略编辑，擅长把视频解说�
 6. 时间上不能倒退：同一章内 seg 必须递增。
 7. 只输出 JSON，不要解释，也不要代码块标记。"""
 
-USER_TEMPLATE = """下面是视频《{title}》的解说稿，每行格式为 `[段落号] 时间 内容`。
+USER_TEMPLATE = """{intro}
 总时长 {duration}。**这一段最多只输出 {max_steps} 个步骤**，宁可粗一点也不要超。
 
 {transcript}
 {frames}
-请输出 JSON：
+{extra}请输出 JSON：
 {{
   "chapters": [
     {{
@@ -290,6 +290,25 @@ def build_storyboard(
     segments = transcript["segments"]
     duration = float(meta.get("duration") or transcript.get("duration") or 0)
 
+    # 没有语音解说时，用「画面描述」当解说：每帧一段，时间取帧时间。
+    # 后面分块、挑图、渲染全部复用，不用写第二套。
+    no_transcript = not segments
+    if no_transcript:
+        usable = [f for f in frames["frames"] if f.get("desc")]
+        if not usable:
+            raise StepError(
+                "既没有语音解说，也没有可用的画面描述"
+                "（视觉接口可能没配置或不可用），无法生成攻略。"
+            )
+        segments = []
+        for i, f in enumerate(usable):
+            nxt = usable[i + 1]["t"] if i + 1 < len(usable) else min(duration, f["t"] + 6)
+            segments.append(
+                {"i": i, "start": f["t"], "end": nxt, "text": str(f["desc"])}
+            )
+        transcript = dict(transcript, segments=segments)
+        log(f"  没有语音，改用 {len(segments)} 条画面描述来组织攻略")
+
     if not use_llm or not llm_key:
         if not llm_key:
             warn("没有配置 API key，降级为无 LLM 模式（只做时间轴整理）。")
@@ -328,11 +347,24 @@ def build_storyboard(
                 frames_text = FRAMES_TEMPLATE.format(frames="\n".join(lines))
 
             user = USER_TEMPLATE.format(
-                title=meta.get("title", "视频"),
+                intro=(
+                    f"下面是视频《{meta.get('title', '视频')}》**没有语音解说**，"
+                    "每一行是「某个时间点的画面内容」，格式为 `[段落号] 时间 画面里有什么`。"
+                    "请**仅凭画面**推断玩家在做什么、下一步该干什么。"
+                    if no_transcript
+                    else f"下面是视频《{meta.get('title', '视频')}》的解说稿，"
+                    "每行格式为 `[段落号] 时间 内容`。"
+                ),
                 duration=f"{int(duration // 60)} 分 {int(duration % 60)} 秒",
                 transcript=_fmt_transcript(segments, start, end),
                 frames=frames_text,
                 max_steps=max_steps,
+                extra=(
+                    "注意：没有解说，步骤正文要基于画面能看出来的事实来写，"
+                    "不要编造解说里没有的机制或数值；拿不准就写得笼统些。\n"
+                    if no_transcript
+                    else ""
+                ),
             )
             try:
                 result = client.chat_json(SYSTEM_PROMPT, user)

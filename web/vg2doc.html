@@ -881,7 +881,12 @@ async function transcribe(audio) {
     log(`  识别 ${i + 1}/${chunks.length}  ${start.toFixed(0)}-${end.toFixed(0)}s  ${text.slice(0, 30)}`);
   }
 
-  if (!segs.length) throw new Error("语音识别没有返回内容");
+  // 没有语音解说的攻略视频很常见（纯字幕/纯画面+BGM），不能当失败处理：
+  // 返回空数组，后面用画面描述当"解说"继续走。
+  if (!segs.length) {
+    log("  没有识别到语音。这类视频（纯字幕/纯画面）也支持，稍后用画面内容来组织攻略。");
+    return [];
+  }
   log(`识别完成：${segs.length} 句`);
   return mergeSegments(segs);
 }
@@ -1297,12 +1302,20 @@ const SYSTEM_PROMPT =
 "9. 章节划分要细一些：一段连续的游玩目标就单独成章，不要把所有内容压成一两章。\n" +
 "10. 只输出 JSON，不要解释，也不要代码块标记。";
 
-function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps) {
+function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps, noTranscript) {
+  const intro = noTranscript
+    ? `下面是视频《${title}》**没有语音解说**，每一行是「某个时间点的画面内容」，` +
+      `格式为 \`[段落号] 时间 画面里有什么\`。请**仅凭画面**推断玩家在做什么、下一步该干什么。\n`
+    : `下面是视频《${title}》的解说稿，每行格式为 \`[段落号] 时间 内容\`。\n`;
   return (
-    `下面是视频《${title}》的解说稿，每行格式为 \`[段落号] 时间 内容\`。\n` +
+    intro +
     `总时长 ${Math.floor(duration / 60)} 分 ${Math.round(duration % 60)} 秒。` +
     `**这一段最多只输出 ${maxSteps} 个步骤**，宁可粗一点也不要超。\n\n` +
     transcriptText + "\n" + framesText + "\n" +
+    (noTranscript
+      ? "注意：没有解说，所以步骤正文要基于画面能看出来的事实来写，" +
+        "不要编造解说里没有的机制或数值；拿不准就写得笼统些。\n"
+      : "") +
     "请输出 JSON：\n" +
     '{\n  "chapters": [\n    {\n      "title": "章节标题（不超过 14 字）",\n' +
     '      "summary": "一句话说明这一章要达成什么",\n      "steps": [\n        {\n' +
@@ -1358,10 +1371,28 @@ async function callLlm(user) {
 }
 
 async function buildOutline() {
-  const segs = state.segments;
-  const frames = state.frames;
   const dur = state.duration;
+  const frames = state.frames;
   const title = $("title").value.trim() || state.title;
+
+  // 没有语音解说时，用「画面描述」当解说：每帧一段，时间取帧时间。
+  // 这样后面的分块、挑图、渲染逻辑完全复用，不用写第二套。
+  let segs = state.segments;
+  const noTranscript = !segs || !segs.length;
+  if (noTranscript) {
+    const usable = frames.filter((f) => f.desc);
+    if (!usable.length) {
+      throw new Error("既没有语音解说，也没有可用的画面描述（视觉接口可能没配置或不可用），无法生成攻略。");
+    }
+    segs = usable.map((f, i) => ({
+      i,
+      start: f.t,
+      end: (i + 1 < usable.length ? usable[i + 1].t : Math.min(dur, f.t + 6)),
+      text: f.desc,
+      synthetic: true,
+    }));
+    log(`没有语音，改用 ${segs.length} 条画面描述来组织攻略`);
+  }
 
   // 按字符预算分块
   const chunks = [];
@@ -1381,7 +1412,7 @@ async function buildOutline() {
     const transcriptText = segs.slice(a, b).map((s) => `[${s.i}] ${fmtTime(s.start)} ${s.text}`).join("\n");
     const fb = framesBlock(frames, segs[a].start, segs[b - 1].end);
     try {
-      const res = await callLlm(buildUserPrompt(title, dur, transcriptText, fb, maxSteps));
+      const res = await callLlm(buildUserPrompt(title, dur, transcriptText, fb, maxSteps, noTranscript));
       return res.chapters || [];
     } catch (err) {
       if (depth >= 3 || b - a <= 6) {
@@ -1688,7 +1719,8 @@ async function runPipeline() {
     setStep("asr", "active");
     state.segments = await transcribe(audio);
     log(`转写完成：${state.segments.length} 段`);
-    if (!state.segments.length) throw new Error("转写结果为空");
+    // 无语音不中断：后面会退化成"按画面组织"
+    if (!state.segments.length) log("⚠ 没有语音解说，改为按画面内容生成攻略。");
     setStep("asr", "done");
 
     // 3. 取帧
