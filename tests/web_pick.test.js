@@ -1,13 +1,11 @@
 // 回归测试：normalize 的配图挑选逻辑
-// 不依赖任何模型接口，用合成数据复现「帧号格式不对 → 兜底乱挑 → 时间乱跳」的 bug。
+// 不依赖任何模型接口。
 const fs = require("fs");
 const path = require("path");
 
 const htmlPath = process.env.VG2DOC_HTML || path.join(__dirname, "..", "web", "vg2doc.html");
-const html = fs.readFileSync(htmlPath, "utf8");
-const code = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const code = fs.readFileSync(htmlPath, "utf8").match(/<script>([\s\S]*?)<\/script>/)[1];
 
-// --- 最小 DOM 桩 ---
 const ctxStub = {
   getImageData: () => ({ data: new Uint8ClampedArray(4) }),
   drawImage() {}, fillRect() {}, fillText() {},
@@ -40,11 +38,10 @@ const api = new Function(
   documentStub, { open: () => null }, storage, { now: () => 0 },
   { createObjectURL: () => "x", revokeObjectURL() {} },
   function Blob() {}, function File() {}, function FormData() {},
-  async () => { throw new Error("no network in test"); },
+  async () => { throw new Error("no network"); },
   function AudioContext() {}, function OfflineAudioContext() {},
   { userAgent: "node" }, { protocol: "file:", origin: "null" }
 );
-
 const { normalize } = api;
 
 let pass = 0, failed = 0;
@@ -53,86 +50,91 @@ function ck(name, cond, extra) {
   else { failed++; console.log("  ✗ " + name + (extra !== undefined ? "  → " + JSON.stringify(extra) : "")); }
 }
 
-// ---------- 合成数据 ----------
-// 刻意做得「帧比步骤窗口稀疏」：这正是线上出问题的条件——
-// 步骤窗口里找不到帧时，旧逻辑会从全片按分数乱挑，导致时间跳、图注对不上。
+// 公共数据：帧很稀疏（32s 一张），步骤窗口 24s —— 窗口内常常没有帧
 const DUR = 480;
-const NSEG = 120;
 const segs = [];
-for (let i = 0; i < NSEG; i++) {
-  segs.push({ i, start: i * 4, end: i * 4 + 3.6, text: "第" + i + "句解说词" });
-}
-
-// 帧：每 32 秒一张（很稀疏），分数在中间最高，逼旧逻辑反复挑中段帧
+for (let i = 0; i < 120; i++) segs.push({ i, start: i * 4, end: i * 4 + 3.6, text: "第" + i + "句" });
 const frames = [];
 let fid = 0;
 for (let t = 6; t < DUR; t += 32) {
   frames.push({
-    id: String(fid).padStart(4, "0"),
-    t,
-    score: 100 - Math.abs(t - DUR / 2) * 0.2,   // 中间分高
-    desc: "画面描述" + fid,
-    dataUrl: "d" + fid,
+    id: String(fid).padStart(4, "0"), t,
+    score: 100 - Math.abs(t - DUR / 2) * 0.2,
+    desc: "画面描述" + fid, dataUrl: "d" + fid,
   });
   fid++;
 }
-
-// 章节：20 步，每步间隔 24 秒（窗口 24s，但帧 32s 一张 → 大量窗口内无帧）
-const steps = [];
-for (let k = 0; k < 20; k++) {
-  const segIdx = k * 6;
-  const ft = frames[Math.min(frames.length - 1, k)].id;
-  let figure;
-  if (k % 4 === 0) figure = "F" + ft;                    // 正常 "F0012"
-  else if (k % 4 === 1) figure = "F" + Number(ft);      // "F12"
-  else if (k % 4 === 2) figure = Number(ft);            // 纯数字
-  else figure = null;                                   // null
-  steps.push({ seg: segIdx, text: "步骤" + k, caption: "模型写的图注" + k, figure, bullets: [] });
+function mkSteps(figureFn) {
+  const steps = [];
+  for (let k = 0; k < 20; k++) {
+    steps.push({ seg: k * 6, text: "步骤" + k, caption: "模型写的图注" + k,
+      figure: figureFn(k), bullets: [] });
+  }
+  return [{ title: "第一章", summary: "", steps }];
 }
-const chapters = [{ title: "第一章", summary: "", steps }];
+const flat = (sb) => sb.chapters.flatMap((c) => c.steps);
 
-const sb = normalize(chapters, segs, frames, DUR);
-const all = [];
-for (const ch of sb.chapters) for (const s of ch.steps) all.push(s);
+// ---------- 场景 A：模型给了正确帧号（含各种脏格式）----------
+console.log("\n[A] 模型给出帧号（F0003 / F3 / 3 混用）");
+{
+  const mkChapters = mkSteps((k) => {
+    const id = frames[Math.min(frames.length - 1, k)].id;
+    if (k % 3 === 0) return "F" + id;          // F0003
+    if (k % 3 === 1) return "F" + Number(id);  // F3
+    return Number(id);                          // 3
+  });
+  const out = flat(normalize(mkChapters, segs, frames, DUR));
+  const withFig = out.filter((s) => s.figureObj);
+  // 只有 15 张不同帧，20 步里后 5 步必然复用不到 → 会走兜底，属正常
+  ck("脏格式帧号都能认出来（前 15 步都是模型选的）",
+     out.slice(0, 15).every((s) => s.figureObj && /^模型写的图注/.test(s.caption)),
+     out.slice(0, 15).filter((s) => !/^模型写的图注/.test(s.caption)).length);
 
-ck("步骤数不变（20）", all.length === 20, all.length);
-
-// 1) 时间单调
-let mono = true, prev = -Infinity, bad = null;
-for (const s of all) {
-  if (!s.figureObj) continue;
-  if (s.figureObj.t < prev - 0.001) { mono = false; bad = { prev, now: s.figureObj.t }; break; }
-  prev = s.figureObj.t;
+  let mono = true, prev = -Infinity;
+  for (const s of withFig) { if (s.figureObj.t < prev) { mono = false; break; } prev = s.figureObj.t; }
+  ck("按模型顺序选图，时间不倒退", mono);
+  ck("图注保留模型写的（不替换）", out.every((s) => !s.figureObj || /^模型写的图注/.test(s.caption)));
 }
-ck("配图时间单调不倒退", mono, bad);
 
-// 2) 每张图都落在自己步骤窗口附近（±25s）
-let far = null;
-let checked = 0;
-for (const s of all) {
-  if (!s.figureObj) continue;
-  checked++;
-  const d = Math.abs(s.figureObj.t - (s.start + s.end) / 2);
-  const tol = (s.end - s.start) / 2 + 25;
-  if (d > tol && !far) far = { step: s.text, win: [s.start, s.end], t: s.figureObj.t, d };
+// ---------- 场景 B：模型全给 null，只能兜底 ----------
+console.log("\n[B] 模型全给 null → 兜底必须就近、单调");
+{
+  const mkChapters = mkSteps(() => null);
+  const out = flat(normalize(mkChapters, segs, frames, DUR));
+  const withFig = out.filter((s) => s.figureObj);
+  ck("能兜底出大部分图（≥15）", withFig.length >= 15, withFig.length);
+
+  let mono = true, prev = -Infinity, bad = null;
+  for (const s of withFig) {
+    if (s.figureObj.t < prev - 0.001) { mono = false; bad = { prev, now: s.figureObj.t }; break; }
+    prev = s.figureObj.t;
+  }
+  ck("兜底后时间单调不倒退", mono, bad);
+
+  let far = null;
+  for (const s of out) {
+    if (!s.figureObj) continue;
+    const d = Math.abs(s.figureObj.t - (s.start + s.end) / 2);
+    if (d > (s.end - s.start) / 2 + 25 && !far) far = { step: s.text, win: [s.start, s.end], t: s.figureObj.t, d };
+  }
+  ck("兜底的图都落在步骤窗口附近", !far, far);
+
+  const ids = withFig.map((s) => s.figureObj.id);
+  ck("没有重复用同一张图", new Set(ids).size === ids.length, ids.length - new Set(ids).size);
+  ck("兜底时图注换成该图自己的描述", out.filter((s) => s.figureObj).every((s) => /^画面描述/.test(s.caption)));
 }
-ck("配图都落在步骤时间窗附近", !far, far);
-ck("至少选出了大部分配图（≥15）", checked >= 15, checked);
 
-// 3) 重复使用同一张图？不应发生
-const ids = all.filter((s) => s.figureObj).map((s) => s.figureObj.id);
-ck("没有重复用同一张图", new Set(ids).size === ids.length, ids.length - new Set(ids).size);
-
-// 4) 兜底时图注换成该图自己的描述（保证图注↔图片一致）
-let mismatch = null;
-for (const s of all) {
-  if (!s.figureObj) continue;
-  // 若图注是 "模型写的图注N" 说明用了模型给的帧；若以 "画面描述" 开头说明走了兜底替换
-  const isModel = /^模型写的图注/.test(s.caption);
-  const isDesc = /^画面描述/.test(s.caption);
-  if (!isModel && !isDesc) { mismatch = s.caption; break; }
+// ---------- 场景 C：图注不被硬截断 ----------
+console.log("\n[C] 兜底图注不做 24 字硬截断");
+{
+  const longDesc = "在圆形砖砌管道内一名背对镜头背部长有树枝状结构的角色正面对前方发光的树状物体";
+  const f2 = frames.map((f) => ({ ...f, desc: longDesc }));
+  const mkChapters2 = mkSteps(() => null);
+  const out = flat(normalize(mkChapters2, segs, f2, DUR));
+  const caps = out.filter((s) => s.figureObj).map((s) => s.caption);
+  ck("图注长度超过 24 字（没有被硬截断）", caps.every((c) => c.length > 24), caps[0] && caps[0].length);
+  ck("图注不出现半个引号/半句", caps.every((c) => !/[“"][^”"]*$/.test(c)), caps[0]);
 }
-ck("图注要么是模型写的、要么是兜底图的自身描述", !mismatch, mismatch);
 
 console.log(`\n结果：${pass} 通过 / ${failed} 失败`);
 process.exit(failed ? 1 : 0);

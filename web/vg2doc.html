@@ -1241,8 +1241,14 @@ const SYSTEM_PROMPT =
   "3. 一步只讲一个动作或一个岔路口，不要把好几个动作塞进同一步。\n" +
   "4. 每个步骤以一句祈使句开头，必要时补充 0-3 条要点。\n" +
   "5. 每个步骤必须给出 seg：该步骤开始处的解说段落编号（整数）。\n" +
-  "6. 时间上不能倒退：同一章内 seg 必须递增。\n" +
-  "7. 只输出 JSON，不要解释，也不要代码块标记。";
+"6. 时间上不能倒退：同一章内 seg 必须递增。\n" +
+"7. 每个步骤必须给出 figure：从「可用截图」清单里原样复制一个帧号（如 F0012）。\n" +
+"   清单里出现的每个帧号都是本段可用的，优先给每步配一张；实在没有合适的才填 null。\n" +
+"   严禁自己编帧号，也不要改写格式。\n" +
+"8. caption 要写「这张图里看得见的具体东西」（场景/朝向/交互物/屏幕文字），\n" +
+"   不要写「画面中有一名角色…」这种空话，也不要照抄解说。\n" +
+"9. 章节划分要细一些：一段连续的游玩目标就单独成章，不要把所有内容压成一两章。\n" +
+"10. 只输出 JSON，不要解释，也不要代码块标记。";
 
 function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps) {
   return (
@@ -1256,7 +1262,7 @@ function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps) 
     '          "seg": 12,\n          "text": "步骤正文，一到两句话，祈使句开头",\n' +
     '          "bullets": ["可选要点，没有就给空数组"],\n' +
     '          "caption": "这一步骤配图的图注，不超过 24 字，必须描述画面里真实可见的东西",\n' +
-    '          "figure": "F0012（从候选截图里选，时间必须落在本步范围内；没有合适的就填 null）"\n' +
+    '          "figure": "F0012（必须原样来自「可用截图」清单；没有合适的才填 null）"\n' +
     "        }\n      ]\n    }\n  ]\n}"
   );
 }
@@ -1397,36 +1403,48 @@ function normalize(chapters, segs, frames, dur) {
   // 配图
   const byId = new Map(frames.map((f) => [f.id, f]));
   const used = new Set();
-  let n = 0;
+  let n = 0, nModel = 0, nFallback = 0;
   let lastT = -Infinity;          // 已选帧的时间，保持整体单调
   // 模型可能返回 "F0012" / "F12" / "12" / 12，统一成 4 位补零的 id
   const normFid = (v) => {
     const digits = String(v == null ? "" : v).replace(/[^0-9]/g, "");
     return digits ? digits.padStart(4, "0") : "";
   };
+  // 图注不硬截断：优先在标点处收尾，最长约 46 字
+  const trimDesc = (s) => {
+    const t = String(s || "").trim().replace(/\s+/g, "");
+    if (t.length <= 46) return t;
+    const cut = t.slice(0, 46);
+    const m = cut.match(/^(.*[，。；、])/);
+    return (m ? m[1] : cut).replace(/[，。；、]$/, "");
+  };
+
   for (const ch of chapters) {
     for (const s of ch.steps) {
       let pick = null;
       let fellBack = false;
+      // 信任模型的选择：它在提示词里看到的就是「本块」的截图清单，
+      // 而每一步的时间窗只是本句到下一句之间（通常几秒），
+      // 若还按窗口去卡，模型挑的图八成落在窗外、白白掉进兜底。
+      // 只保留一条底线：不能大幅往回跳（否则整篇时间线会倒退）。
       const cand = byId.get(normFid(s.figure));
-      // 模型指定的帧：必须在时间窗附近、未被占用
-      if (cand && !used.has(cand.id) && cand.t >= s.start - 6 && cand.t <= s.end + 6) pick = cand;
+      if (cand && !used.has(cand.id) && cand.t >= lastT - 45) pick = cand;
 
       if (!pick) {
         fellBack = true;
         const center = (s.start + s.end) / 2;
         const free = frames.filter((f) => !used.has(f.id));
-        // 1) 优先窗口内的帧，取最接近步骤中心的
         const dist = (f) => Math.abs(f.t - center);
+        // 1) 窗口内的帧，取最接近步骤中心的
         let pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3 && f.t >= lastT - 2);
         if (!pool.length) pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3);
-        // 2) 窗口内实在没有，退到「时间上最接近」的帧，而不是分数最高的
+        // 2) 窗口内没有就退到时间最近的帧，而不是分数最高的
         if (!pool.length) {
-          const sortedFree = free.slice().sort((a, b) => dist(a) - dist(b));
-          const near = sortedFree.find((f) => dist(f) <= 20 && f.t >= lastT - 2);
+          const near = free.slice().sort((a, b) => dist(a) - dist(b))
+            .find((f) => dist(f) <= 20 && f.t >= lastT - 2);
           if (near) pool = [near];
         }
-        // 3) 仍然没有：宁可不配图，也不要放一张驴唇不对马嘴的图
+        // 3) 仍然没有：宁可不配图，也不要塞一张驴唇不对马嘴的图
         if (pool.length) {
           pool.sort((a, b) => (b.score - a.score) * 0.3 + (dist(a) - dist(b)));
           pick = pool[0];
@@ -1436,9 +1454,14 @@ function normalize(chapters, segs, frames, dur) {
       if (pick) {
         used.add(pick.id);
         lastT = Math.max(lastT, pick.t);
-        // 兜底挑到的帧和模型写图注时想的不是同一张图，图注会与画面不符；
-        // 换成这张图自己的视觉描述，保证「图注 ↔ 图片」一致
-        if (fellBack && pick.desc) s.caption = pick.desc.slice(0, 24);
+        if (fellBack) {
+          nFallback++;
+          // 兜底挑到的帧不是模型写图注时想的那张，图注会与画面不符，
+          // 改用这张图自己的视觉描述（不硬截断）
+          if (pick.desc) s.caption = trimDesc(pick.desc);
+        } else {
+          nModel++;
+        }
         s.figureObj = pick;
         n++;
       } else {
@@ -1446,6 +1469,8 @@ function normalize(chapters, segs, frames, dur) {
       }
     }
   }
+  // 兜底比例很关键：高就说明模型没按清单给帧号，配图和图注质量都会掉
+  log(`配图：共 ${n} 张，其中模型指定 ${nModel} 张，自动兜底 ${nFallback} 张`);
 
   const kept = chapters.filter((c) => (c.steps || []).length);
   kept.forEach((ch, ci) => {
