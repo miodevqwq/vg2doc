@@ -1497,9 +1497,12 @@ async function buildOutline() {
 
   // 按字符预算分块。
   // 一次成文时块要更小：模型在"对齐分段 + 挑图 + 写图注 + 写正文"之间会摊薄注意力，
-  // 实测块一大就只挑几张图、剩下的步骤全走兜底，关键帧（比如跳跳乐的箭头图）会被漏掉。
+  // 实测块一大就只挑几张图、剩下的步骤全走兜底。
+  // 但注意：块小 ≠ 步数上限小。步数上限是按「块」算的，块少了总步数就会被卡死
+  // （曾经压到每块 7 步、整篇只剩 13 步，7 章平均不到 2 步）。
+  // 正确做法：块切小，同时把每块允许的步数放宽，让总步数由「时长」而不是「块数」决定。
   const onePass = canOnePass();
-  const budget = onePass ? 1400 : 3000;
+  const budget = onePass ? 900 : 3000;
   const chunks = [];
   let start = 0, size = 0;
   for (let i = 0; i < segs.length; i++) {
@@ -1537,14 +1540,15 @@ async function buildOutline() {
   async function outlineRange(a, b, depth) {
     depth = depth || 0;
     const spanSec = segs[b - 1].end - segs[a].start;
-    // 一次成文时把每块步骤数压小，让"图/步"比例足够高，模型才有余力认真挑图
-    const capSteps = onePass ? 7 : 20;
-    const maxSteps = Math.max(4, Math.min(capSteps, Math.floor(spanSec / 25) + 2));
+    // 步数按「时长」估：大约每 20 秒一个步骤。块小只是让上下文更聚焦，
+    // 不该因此压缩整篇的步骤密度。
+    const capSteps = onePass ? 16 : 20;
+    const maxSteps = Math.max(6, Math.min(capSteps, Math.floor(spanSec / 20) + 2));
     const transcriptText = segs.slice(a, b).map((s) => `[${s.i}] ${fmtTime(s.start)} ${s.text}`).join("\n");
     try {
       if (onePass) {
-        // 图数量跟步骤数走：一步一张，再多留点余量给它挑
-        const imgs = chunkFrames(segs[a].start, segs[b - 1].end, maxSteps * 2);
+        // 图数量跟步骤数走：一步至少 2-3 张候选，模型才有得挑
+        const imgs = chunkFrames(segs[a].start, segs[b - 1].end, maxSteps * 3);
         log(`  [${a}-${b}] ${maxSteps} 步 / ${imgs.length} 张候选图`);
         if (imgs.length) {
           const res = await callLlmWithImages(
@@ -1579,9 +1583,20 @@ async function buildOutline() {
       chapters.shift();
     }
     all.push(...chapters);
-    log(`  块 ${ci + 1}/${chunks.length} → 累计 ${all.length} 章`);
+    const nSteps = all.reduce((a, c) => a + (c.steps || []).length, 0);
+    log(`  块 ${ci + 1}/${chunks.length} → 累计 ${all.length} 章 / ${nSteps} 步`);
   }
   if (!all.length) throw new Error("没有得到任何章节");
+
+  // 步骤密度自检：正常是每 20-30 秒一步。太稀说明模型偷懒或分块把步数卡死了。
+  const totalSteps = all.reduce((a, c) => a + (c.steps || []).length, 0);
+  const perMin = totalSteps / Math.max(1, dur / 60);
+  if (perMin < 1.6) {
+    log(`⚠ 步骤偏少：${totalSteps} 步 / ${(dur / 60).toFixed(1)} 分钟（约 ${perMin.toFixed(1)} 步/分钟，正常应 ≥2）。` +
+        `若明显少于预期，可把「高级」里的分块调小、或关掉「一次成文」改用两段式。`);
+  } else {
+    log(`步骤密度：${totalSteps} 步 / ${(dur / 60).toFixed(1)} 分钟（约 ${perMin.toFixed(1)} 步/分钟）`);
+  }
 
   return normalize(all, segs, frames, dur);
 }
