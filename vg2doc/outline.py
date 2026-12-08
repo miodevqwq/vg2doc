@@ -381,15 +381,30 @@ def build_storyboard(
 
         work_dir = Path(frames["frames"][0]["file"]).parent if frames.get("frames") else None
 
-        def _chunk_images(lo: float, hi: float, limit: int = 10):
-            """挑这一段的候选帧（按分数优先），读成 JPEG 字节。"""
+        def _chunk_images(lo: float, hi: float, limit: int = 12):
+            """挑这一段的候选帧，读成 JPEG 字节。
+
+            按**时间分层**取，不能只取分数最高的——否则某些步骤的时间段一张候选
+            都没有，模型只能干瞪眼，那些步骤最后要么没图、要么图注退化成步骤正文。
+            """
             from .vision import _downscale
 
             pool = [f for f in frames["frames"] if lo - 2 <= f["t"] <= hi + 2]
             if not pool:
                 pool = list(frames["frames"])
-            pool = sorted(pool, key=lambda f: -f.get("score", 0))[:limit]
             pool.sort(key=lambda f: f["t"])
+            k = max(6, min(24, limit))
+            if len(pool) > k:
+                picked, seen = [], set()
+                for i in range(k):
+                    a = (i * len(pool)) // k
+                    b = max(a + 1, ((i + 1) * len(pool)) // k)
+                    bucket = sorted(pool[a:b], key=lambda f: -f.get("score", 0))
+                    pick = next((f for f in bucket if f["id"] not in seen), bucket[0])
+                    if pick["id"] not in seen:
+                        seen.add(pick["id"])
+                        picked.append(pick)
+                pool = sorted(picked, key=lambda f: f["t"])
             out = []
             for f in pool:
                 p = Path(f["file"])
@@ -444,7 +459,9 @@ def build_storyboard(
             )
             try:
                 if one_pass:
-                    imgs = _chunk_images(segments[start]["start"], segments[end - 1]["end"])
+                    imgs = _chunk_images(
+                        segments[start]["start"], segments[end - 1]["end"], max_steps * 2
+                    )
                     if imgs:
                         result = client.chat_json_images(SYSTEM_PROMPT, user, imgs)
                         return result.get("chapters") or []
@@ -530,8 +547,9 @@ def build_storyboard(
         chapter["summary"] = chapter.get("summary") or ""
         for si, step in enumerate(chapter["steps"], 1):
             step["id"] = f"{chapter['id']}-s{si}"
-            if not step.get("caption"):
-                step["caption"] = step["text"][:22]
+            # 不拿步骤正文当图注：正文是"怎么做"，图注是"画面里有什么"。
+            # 没写就留空，渲染时只显示「图 N · 时间」。
+            step["caption"] = str(step.get("caption") or "").strip()
 
     # 去掉空章节
     plan["chapters"] = [c for c in plan["chapters"] if c["steps"]]

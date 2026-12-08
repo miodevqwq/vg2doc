@@ -119,8 +119,10 @@ ck("帧号与图片一一对应（标签紧跟其后）",
 console.log("\n[C] 提示词：说明图是原图、caption 要对着图写");
 const p = api.buildUserPrompt("测试", 100, "解说", "", 8, false, true);
 ck("提示已附图", /附了这一段候选截图的\*\*原图\*\*/.test(p), p.slice(0, 120));
-ck("要求 figure 只能填出现过的帧号", /figure 只能填下面出现过的帧号/.test(p));
-ck("要求 caption 描述选中的那张图", /你选中的那张图里真实可见的东西/.test(p));
+ck("要求每步都必须给 figure（不许偷懒 null）", /每个步骤都必须给 figure/.test(p) && /不要偷懒填 null/.test(p));
+ck("要求每步都给 caption 且描述选中的图", /每个步骤都必须给 caption/.test(p) && /真实可见的东西/.test(p));
+ck("禁止 caption 照抄步骤正文", /caption 绝对不能照抄步骤正文/.test(p));
+ck("禁止多步共用同一张图", /不要多个步骤共用同一张图/.test(p));
 const p2 = api.buildUserPrompt("测试", 100, "解说", "", 8, false, false);
 ck("两段式提示不含附图说明", !/附了这一段候选截图/.test(p2));
 

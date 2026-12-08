@@ -1372,9 +1372,12 @@ function buildUserPrompt(title, duration, transcriptText, framesText, maxSteps, 
   const imgNote = inlineImages
     ? `\n下面直接附了这一段候选截图的**原图**，每张图前面标着它的帧号和时间（如 \`[F0012] 0:52\`）。\n` +
       `你能直接看到画面，所以：\n` +
-      `- 选图要看真实画面，不要只凭解说猜；\n` +
-      `- caption 必须描述**你选中的那张图里真实可见的东西**，这样图和图注才不会对不上；\n` +
-      `- figure 只能填下面出现过的帧号。\n`
+      `- **每个步骤都必须给 figure**：从下面的帧号里挑一张时间最接近、内容最能说明该步骤的；\n` +
+      `  一段候选图覆盖了整段时间，几乎所有步骤都能找到对应的一张，不要偷懒填 null。\n` +
+      `- **每个步骤都必须给 caption**（即使这一步没配到图也要写），描述你选中的那张图里\n` +
+      `  真实可见的东西（场景/朝向/交互物/屏幕文字）。\n` +
+      `- **caption 绝对不能照抄步骤正文**：正文是"怎么做"，图注是"画面里有什么"，两者不能一样。\n` +
+      `- 不要多个步骤共用同一张图。\n`
     : "";
   return (
     intro +
@@ -1507,13 +1510,26 @@ async function buildOutline() {
     ? `结构化：${chunks.length} 个上下文块（一次成文：图文同模型，直接看图写）`
     : `结构化：${chunks.length} 个上下文块`);
 
-  // 每个块挑一批候选帧（按分数优先），给一次成文用
-  const MAX_IMGS = 10;
-  function chunkFrames(lo, hi) {
+  // 每个块挑一批候选帧，给一次成文用。
+  // 关键：**按时间分层覆盖**，不能只挑分数最高的——否则某些步骤的时间段
+  // 一张候选图都没有，模型只能干瞪眼，最后那些步骤要么没图、要么图注退化成步骤正文。
+  const MAX_IMGS = 24;
+  function chunkFrames(lo, hi, want) {
     const inWin = frames.filter((f) => f.t >= lo - 2 && f.t <= hi + 2);
-    const pool = inWin.length ? inWin : frames;
-    return pool.slice().sort((a, b) => b.score - a.score).slice(0, MAX_IMGS)
-               .sort((a, b) => a.t - b.t);
+    const pool = (inWin.length ? inWin : frames).slice().sort((a, b) => a.t - b.t);
+    const k = Math.max(6, Math.min(MAX_IMGS, want || 12));
+    if (pool.length <= k) return pool;
+    // 时间分桶，每桶取分数最高的一张 → 保证时间轴每个区段都有代表
+    const picked = [];
+    const seen = new Set();
+    for (let i = 0; i < k; i++) {
+      const a = Math.floor((i * pool.length) / k);
+      const b = Math.max(a + 1, Math.floor(((i + 1) * pool.length) / k));
+      const bucket = pool.slice(a, b).sort((x, y) => y.score - x.score);
+      const pick = bucket.find((f) => !seen.has(f.id)) || bucket[0];
+      if (pick && !seen.has(pick.id)) { seen.add(pick.id); picked.push(pick); }
+    }
+    return picked.sort((a, b) => a.t - b.t);
   }
 
   async function outlineRange(a, b, depth) {
@@ -1523,7 +1539,8 @@ async function buildOutline() {
     const transcriptText = segs.slice(a, b).map((s) => `[${s.i}] ${fmtTime(s.start)} ${s.text}`).join("\n");
     try {
       if (onePass) {
-        const imgs = chunkFrames(segs[a].start, segs[b - 1].end);
+        // 图数量跟步骤数走：一步一张，再多留点余量给它挑
+        const imgs = chunkFrames(segs[a].start, segs[b - 1].end, maxSteps * 2);
         if (imgs.length) {
           const res = await callLlmWithImages(
             buildUserPrompt(title, dur, transcriptText, "", maxSteps, noTranscript, true),
@@ -1680,7 +1697,9 @@ function normalize(chapters, segs, frames, dur) {
     ch.summary = ch.summary || "";
     ch.steps.forEach((s, si) => {
       s.id = ch.id + "-s" + (si + 1);
-      if (!s.caption) s.caption = s.text.slice(0, 22);
+      // 不要拿步骤正文当图注：正文是"怎么做"，图注是"画面里有什么"。
+      // 以前这里兜底成 text.slice(0,22)，结果读者看到的是指令被当成画面描述。
+      s.caption = String(s.caption || "").trim();
     });
   });
 
@@ -1764,9 +1783,11 @@ function buildGuideHtml(title, storyboard, meta) {
       }
       if (s.figureObj) {
         figNo++;
-        const cap = s.caption || s.text.slice(0, 22);
+        // 没写图注就只显示「图 N · 时间」，不要拿步骤正文顶上——
+        // 那会让读者以为那是画面描述，其实是"该怎么做"。
+        const cap = (s.caption || "").trim();
         bodyParts.push("<figure>");
-        bodyParts.push(`<img src="${s.figureObj.dataUrl}" alt="${esc(cap)}" loading="lazy">`);
+        bodyParts.push(`<img src="${s.figureObj.dataUrl}" alt="${esc(cap || "配图")}" loading="lazy">`);
         bodyParts.push(
           `<figcaption><span class="fno">图 ${figNo}</span>` +
           `<span class="ts">${fmtTime(s.figureObj.t)}</span>${esc(cap)}</figcaption>`

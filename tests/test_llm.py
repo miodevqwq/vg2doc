@@ -111,7 +111,9 @@ def main() -> int:
             assert step["start"] - 1.0 <= fig["t"] <= step["end"] + 0.5, (
                 f"配图时间 {fig['t']} 不在步骤窗口 [{step['start']}, {step['end']}] 内"
             )
-        assert step["caption"], "图注为空"
+        # 图注允许为空：模型没写就留空，渲染时只显示「图 N · 时间」。
+        # 但绝不允许把步骤正文当图注——那是"怎么做"，不是"画面里有什么"。
+        assert step["caption"] != step["text"], "图注被步骤正文顶替了"
 
     windows = [(s["start"], s["end"]) for s in steps]
     for (a, b), (c, d) in zip(windows, windows[1:]):
