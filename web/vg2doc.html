@@ -1642,7 +1642,6 @@ function normalize(chapters, segs, frames, dur) {
   const byId = new Map(frames.map((f) => [f.id, f]));
   const used = new Set();
   let n = 0, nModel = 0, nFallback = 0;
-  let lastT = -Infinity;          // 已选帧的时间，保持整体单调
   // 模型可能返回 "F0012" / "F12" / "12" / 12，统一成 4 位补零的 id
   const normFid = (v) => {
     const digits = String(v == null ? "" : v).replace(/[^0-9]/g, "");
@@ -1664,9 +1663,9 @@ function normalize(chapters, segs, frames, dur) {
       // 信任模型的选择：它在提示词里看到的就是「本块」的截图清单，
       // 而每一步的时间窗只是本句到下一句之间（通常几秒），
       // 若还按窗口去卡，模型挑的图八成落在窗外、白白掉进兜底。
-      // 只保留一条底线：不能大幅往回跳（否则整篇时间线会倒退）。
+      // 顺序问题不在这里卡，留到最后统一按时间重排（见下面的排序块）。
       const cand = byId.get(normFid(s.figure));
-      if (cand && !used.has(cand.id) && cand.t >= lastT - 45) pick = cand;
+      if (cand && !used.has(cand.id)) pick = cand;
 
       if (!pick) {
         fellBack = true;
@@ -1674,12 +1673,10 @@ function normalize(chapters, segs, frames, dur) {
         const free = frames.filter((f) => !used.has(f.id));
         const dist = (f) => Math.abs(f.t - center);
         // 1) 窗口内的帧，取最接近步骤中心的
-        let pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3 && f.t >= lastT - 2);
-        if (!pool.length) pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3);
-        // 2) 窗口内没有就退到时间最近的帧，而不是分数最高的
+        let pool = free.filter((f) => f.t >= s.start - 3 && f.t <= s.end + 3);
+        // 2) 窗口内没有就退到时间最近的帧
         if (!pool.length) {
-          const near = free.slice().sort((a, b) => dist(a) - dist(b))
-            .find((f) => dist(f) <= 20 && f.t >= lastT - 2);
+          const near = free.slice().sort((a, b) => dist(a) - dist(b)).find((f) => dist(f) <= 25);
           if (near) pool = [near];
         }
         // 3) 仍然没有：宁可不配图，也不要塞一张驴唇不对马嘴的图
@@ -1691,7 +1688,6 @@ function normalize(chapters, segs, frames, dur) {
 
       if (pick) {
         used.add(pick.id);
-        lastT = Math.max(lastT, pick.t);
         if (fellBack) {
           nFallback++;
           // 兜底挑到的帧不是模型写图注时想的那张，图注会与画面不符，
@@ -1709,6 +1705,37 @@ function normalize(chapters, segs, frames, dur) {
   }
   // 兜底比例很关键：高就说明模型没按清单给帧号，配图和图注质量都会掉
   log(`配图：共 ${n} 张，其中模型指定 ${nModel} 张，自动兜底 ${nFallback} 张`);
+
+  // ---- 严格按时间重排 ----
+  // 模型是按"这一步该看什么"挑图的，偶尔会把前后两步的图挑反（实测有 6-11 秒的倒序）。
+  // 与其拒绝它的选择（那会掉进兜底、换成更差的图），不如：
+  //   **帧集合照收，只把配对顺序按时间理顺** —— 一张图都不丢，时间线也严格递增。
+  // 注意：图注必须跟着帧一起移动，否则重排后"图注描述的是另一张图"，又变成图注错配。
+  {
+    const slots = [];
+    for (const ch of chapters) for (const s of ch.steps) {
+      if (s.figureObj) slots.push({ step: s, frame: s.figureObj, cap: s.caption || "" });
+    }
+    const byTime = slots.slice().sort((a, b) => a.frame.t - b.frame.t);
+    let moved = 0;
+    slots.forEach((slot, i) => {
+      if (slot.frame.id !== byTime[i].frame.id) moved++;
+      slot.step.figureObj = byTime[i].frame;
+      slot.step.caption = byTime[i].cap;
+    });
+    if (moved) log(`配图顺序修正：${moved} 处倒序已按时间重排（帧不丢，只调整配对）`);
+  }
+
+  // 硬校验：重排后必须严格不倒退，否则日志立刻暴露
+  {
+    let prev = -Infinity, bad = null;
+    for (const ch of chapters) for (const s of ch.steps) {
+      if (!s.figureObj) continue;
+      if (s.figureObj.t < prev) bad = { prev, now: s.figureObj.t };
+      prev = Math.max(prev, s.figureObj.t);
+    }
+    if (bad) log(`⚠ 配图时间出现回退（${bad.prev.toFixed(0)}s → ${bad.now.toFixed(0)}s），请检查配图逻辑`);
+  }
 
   const kept = chapters.filter((c) => (c.steps || []).length);
   kept.forEach((ch, ci) => {

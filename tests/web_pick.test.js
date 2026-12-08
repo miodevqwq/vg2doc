@@ -161,5 +161,46 @@ console.log("\n[D] 播放器 UI（字幕条/进度条/水印/弹幕）不该进�
   ck("有内容的字幕引用被保留", cleanDesc("字幕提示「贴墙走」，角色悬挂").includes("贴墙走"));
 }
 
+// ---------- 场景 E：模型把前后两步的图挑反了 ----------
+console.log("\n[E] 顺序错乱 → 输出必须严格按时间，且一张图都不能丢");
+{
+  // 20 步、每步窗口 24s；帧每 32s 一张
+  const steps = [];
+  for (let k = 0; k < 12; k++) {
+    const id = frames[Math.min(frames.length - 1, k)].id;
+    steps.push({ seg: k * 6, text: "步骤" + k, caption: "图注" + k,
+      figure: "F" + id, bullets: [] });
+  }
+  // 故意把第 3、4 步的「帧 + 图注」整对互换，制造倒序。
+  // 模型是成对给出的（图注是给那张图写的），所以必须连图注一起换。
+  const tmpF = steps[2].figure, tmpC = steps[2].caption;
+  steps[2].figure = steps[3].figure; steps[2].caption = steps[3].caption;
+  steps[3].figure = tmpF; steps[3].caption = tmpC;
+  const out = flat(normalize([{ title: "c", summary: "", steps }], segs, frames, DUR));
+  const withFig = out.filter((s) => s.figureObj);
+
+  let mono = true, prev = -Infinity, bad = null;
+  for (const s of withFig) {
+    if (s.figureObj.t < prev) { mono = false; bad = { prev, now: s.figureObj.t }; break; }
+    prev = s.figureObj.t;
+  }
+  ck("倒序输入 → 输出严格不倒退", mono, bad);
+
+  const ids = withFig.map((s) => s.figureObj.id);
+  ck("一张图都没丢（数量不变）", withFig.length === 12, withFig.length);
+  ck("图没有重复", new Set(ids).size === ids.length, ids.length - new Set(ids).size);
+  ck("帧集合与模型给的一致", ids.slice().sort().join() === steps.map((s) => "F" + s.figure.slice(1)).sort().map((x) => x.replace("F", "").padStart(4, "0")).join(),
+     ids.slice().sort().join());
+
+  // 图注必须跟着帧走：重排后「图注N」应与帧N配对
+  let capOk = true;
+  for (const s of withFig) {
+    const n = Number(String(s.caption).replace(/\D/g, ""));
+    if (String(s.figureObj.id).padStart(4, "0") !== String(n).padStart(4, "0")) { capOk = false; break; }
+  }
+  ck("图注跟着帧走（不会图注配错图）", capOk,
+     withFig.slice(0, 4).map((s) => s.caption + "@" + s.figureObj.id));
+}
+
 console.log(`\n结果：${pass} 通过 / ${failed} 失败`);
 process.exit(failed ? 1 : 0);

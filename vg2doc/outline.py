@@ -266,16 +266,16 @@ def _norm_fid(raw: object) -> str:
 def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2.0) -> int:
     """给每个步骤挑一张图。
 
-    优先用模型选的图（它看过画面描述），但要做校验：帧必须存在、
-    时间必须落在本步窗口内、且没有被别的步骤占用。
+    优先用模型选的图（它看过画面描述），只校验"帧存在且未被占用"。
 
     找不到时的兜底**按时间就近挑**，绝不按分数从全片乱挑——
     否则图注（模型按原帧写的）会和图片对不上，时间戳也会来回跳。
-    实在就近也找不到，就宁可不配图。
+
+    顺序问题不在这里卡（卡了会掉进兜底、换成更差的图），
+    留到最后统一按时间重排：帧集合照收，只把配对顺序理顺。
     """
     by_id = {f["id"]: f for f in frames}
     used: list[dict] = []
-    last_t = float("-inf")
     count = 0
 
     def dist_to_step(f: dict, step: dict) -> float:
@@ -286,10 +286,8 @@ def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2
             raw = step.get("figure") or ""
             frame = by_id.get(_norm_fid(raw)) or by_id.get(str(raw).strip())
 
-            # 模型给的帧：必须在窗口附近、未被占用
-            if frame and (frame in used or not (
-                step["start"] - 6 <= frame["t"] <= step["end"] + 6
-            )):
+            # 模型给的帧：只要存在且没被别的步骤占用就用
+            if frame and frame in used:
                 frame = None
 
             fell_back = frame is None
@@ -298,14 +296,12 @@ def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2
                 # 1) 窗口内的帧，取最接近步骤中心的
                 pool = [
                     f for f in free
-                    if step["start"] - 3 <= f["t"] <= step["end"] + 3 and f["t"] >= last_t - 2
+                    if step["start"] - 3 <= f["t"] <= step["end"] + 3
                 ]
-                if not pool:
-                    pool = [f for f in free if step["start"] - 3 <= f["t"] <= step["end"] + 3]
                 # 2) 窗口内没有，退到「时间上最接近」的帧（且不太远）
                 if not pool:
                     near = sorted(free, key=lambda f: dist_to_step(f, step))
-                    near = [f for f in near if dist_to_step(f, step) <= 20 and f["t"] >= last_t - 2]
+                    near = [f for f in near if dist_to_step(f, step) <= 25]
                     pool = near[:1]
                 if pool:
                     pool.sort(key=lambda f: (-f["score"] * 0.3) + dist_to_step(f, step))
@@ -313,7 +309,6 @@ def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2
 
             if frame:
                 used.append(frame)
-                last_t = max(last_t, frame["t"])
                 # 兜底挑到的图与模型写图注时想的不是同一张，改用该图自身的描述
                 if fell_back and frame.get("desc"):
                     step["caption"] = str(frame["desc"])[:24]
@@ -323,6 +318,26 @@ def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2
                 count += 1
             else:
                 step["figures"] = []
+
+    # ---- 严格按时间重排 ----
+    # 模型偶尔会把前后两步的图挑反。与其拒绝（那会掉进兜底、换成更差的图），
+    # 不如把选中的帧按时间排序、再按步骤顺序重新配对：一张不丢，时间线严格递增。
+    # 图注必须跟着帧走，否则重排后图注描述的是另一张图。
+    slots = []
+    for chapter in chapters:
+        for step in chapter["steps"]:
+            if step["figures"]:
+                slots.append((step, step["figures"][0], step.get("caption") or ""))
+    if len(slots) > 1:
+        by_time = sorted(slots, key=lambda x: x[1]["t"])
+        moved = 0
+        for slot, ordered in zip(slots, by_time):
+            if slot[1]["id"] != ordered[1]["id"]:
+                moved += 1
+            slot[0]["figures"] = [ordered[1]]
+            slot[0]["caption"] = ordered[2]
+        if moved:
+            log(f"  配图顺序修正：{moved} 处倒序已按时间重排（帧不丢，只调整配对）")
     return count
 
 
