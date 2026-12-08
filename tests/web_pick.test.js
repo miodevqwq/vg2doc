@@ -85,10 +85,16 @@ console.log("\n[A] 模型给出帧号（F0003 / F3 / 3 混用）");
   });
   const out = flat(normalize(mkChapters, segs, frames, DUR));
   const withFig = out.filter((s) => s.figureObj);
-  // 只有 15 张不同帧，20 步里后 5 步必然复用不到 → 会走兜底，属正常
-  ck("脏格式帧号都能认出来（前 15 步都是模型选的）",
-     out.slice(0, 15).every((s) => s.figureObj && /^模型写的图注/.test(s.caption)),
-     out.slice(0, 15).filter((s) => !/^模型写的图注/.test(s.caption)).length);
+  // 只有 15 张不同帧，20 步里必然有 5 步分不到（不允许重复用图）→ 无图，属正常。
+  // 重排会把步骤整体按时间移动，所以不能按"位置"断言，要看"数量"：
+  // 脏格式（F0012 / F12 / 12）都必须能被认出来。
+  const modelFig = out.filter((s) => s.figureObj && /^模型写的图注/.test(s.caption));
+  ck("脏格式帧号都能认出来（模型指定且成功配图 = 可用帧数）",
+     modelFig.length === frames.length,
+     { modelFig: modelFig.length, frames: frames.length });
+  ck("配图不重复（帧不够时宁可少配，也不复用）",
+     new Set(withFig.map((s) => s.figureObj.id)).size === withFig.length,
+     { withFig: withFig.length, unique: new Set(withFig.map((s) => s.figureObj.id)).size });
 
   let mono = true, prev = -Infinity;
   for (const s of withFig) { if (s.figureObj.t < prev) { mono = false; break; } prev = s.figureObj.t; }
@@ -171,11 +177,8 @@ console.log("\n[E] 顺序错乱 → 输出必须严格按时间，且一张图�
     steps.push({ seg: k * 6, text: "步骤" + k, caption: "图注" + k,
       figure: "F" + id, bullets: [] });
   }
-  // 故意把第 3、4 步的「帧 + 图注」整对互换，制造倒序。
-  // 模型是成对给出的（图注是给那张图写的），所以必须连图注一起换。
-  const tmpF = steps[2].figure, tmpC = steps[2].caption;
-  steps[2].figure = steps[3].figure; steps[2].caption = steps[3].caption;
-  steps[3].figure = tmpF; steps[3].caption = tmpC;
+  // 模拟"模型把相邻两步整步说反了"：正文/图注/配图是一体的，整步互换。
+  const tmpStep = steps[2]; steps[2] = steps[3]; steps[3] = tmpStep;
   const out = flat(normalize([{ title: "c", summary: "", steps }], segs, frames, DUR));
   const withFig = out.filter((s) => s.figureObj);
 
@@ -200,6 +203,15 @@ console.log("\n[E] 顺序错乱 → 输出必须严格按时间，且一张图�
   }
   ck("图注跟着帧走（不会图注配错图）", capOk,
      withFig.slice(0, 4).map((s) => s.caption + "@" + s.figureObj.id));
+
+  // 正文也必须跟着帧走：整步搬移，正文/图注/配图三者不能拆开
+  let textOk = true;
+  for (const s of withFig) {
+    const n = Number(String(s.text).replace(/\D/g, ""));
+    if (String(s.figureObj.id).padStart(4, "0") !== String(n).padStart(4, "0")) { textOk = false; break; }
+  }
+  ck("正文跟着帧走（整步搬移，正文/图注/配图不拆开）", textOk,
+     withFig.slice(0, 4).map((s) => s.text + "|" + s.caption + "@" + s.figureObj.id));
 }
 
 console.log(`\n结果：${pass} 通过 / ${failed} 失败`);

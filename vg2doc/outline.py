@@ -322,22 +322,18 @@ def _assign_figures(chapters: list[dict], frames: list[dict], min_gap: float = 2
     # ---- 严格按时间重排 ----
     # 模型偶尔会把前后两步的图挑反。与其拒绝（那会掉进兜底、换成更差的图），
     # 不如把选中的帧按时间排序、再按步骤顺序重新配对：一张不丢，时间线严格递增。
-    # 图注必须跟着帧走，否则重排后图注描述的是另一张图。
-    slots = []
+    # 关键是**搬整步，不是只搬图**：正文、要点、图注、配图是模型一起产出的一组，
+    # 拆开就会出现「第 3 步的正文配了第 4 步的图」。所以这里排序的是步骤本身。
+    moved = 0
     for chapter in chapters:
-        for step in chapter["steps"]:
-            if step["figures"]:
-                slots.append((step, step["figures"][0], step.get("caption") or ""))
-    if len(slots) > 1:
-        by_time = sorted(slots, key=lambda x: x[1]["t"])
-        moved = 0
-        for slot, ordered in zip(slots, by_time):
-            if slot[1]["id"] != ordered[1]["id"]:
-                moved += 1
-            slot[0]["figures"] = [ordered[1]]
-            slot[0]["caption"] = ordered[2]
-        if moved:
-            log(f"  配图顺序修正：{moved} 处倒序已按时间重排（帧不丢，只调整配对）")
+        steps = chapter["steps"]
+        before = [s.get("id") or s.get("text") for s in steps]
+        steps.sort(key=lambda s: (s["figures"][0]["t"] if s["figures"] else s["start"]))
+        after = [s.get("id") or s.get("text") for s in steps]
+        if after != before:
+            moved += 1
+    if moved:
+        log("  配图顺序修正：已按时间重排（整步搬移，正文/图注/配图不拆开）")
     return count
 
 
