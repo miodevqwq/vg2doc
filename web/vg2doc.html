@@ -253,7 +253,7 @@
     <div class="row">
       <button id="go" disabled>开始生成</button>
       <button class="ghost" id="cancel" disabled>停止</button>
-      <span class="hint" style="margin:0">候选帧上限 <input id="maxFrames" type="number" value="60" min="10" max="200" style="width:70px; display:inline-block"></span>
+      <span class="hint" style="margin:0">候选帧上限 <input id="maxFrames" type="number" value="120" min="10" max="200" style="width:70px; display:inline-block"></span>
       <span class="hint" style="margin:0">取图宽度 <input id="frameWidth" type="number" value="960" min="480" max="1600" style="width:80px; display:inline-block"></span>
     </div>
     <ol class="steps" id="steps">
@@ -1172,7 +1172,7 @@ function hamming(a, b) {
 async function buildFrames() {
   const v = state.videoEl;
   const width = Math.max(480, Math.min(1600, parseInt($("frameWidth").value, 10) || 960));
-  const maxFrames = Math.max(10, Math.min(200, parseInt($("maxFrames").value, 10) || 60));
+  const maxFrames = Math.max(10, Math.min(200, parseInt($("maxFrames").value, 10) || 120));
   const dur = state.duration;
 
   const probe = newCanvas(192, 108);
@@ -1495,17 +1495,19 @@ async function buildOutline() {
     log(`没有语音，改用 ${segs.length} 条画面来组织攻略`);
   }
 
-  // 按字符预算分块
+  // 按字符预算分块。
+  // 一次成文时块要更小：模型在"对齐分段 + 挑图 + 写图注 + 写正文"之间会摊薄注意力，
+  // 实测块一大就只挑几张图、剩下的步骤全走兜底，关键帧（比如跳跳乐的箭头图）会被漏掉。
+  const onePass = canOnePass();
+  const budget = onePass ? 1400 : 3000;
   const chunks = [];
   let start = 0, size = 0;
   for (let i = 0; i < segs.length; i++) {
     size += segs[i].text.length + 12;
-    if (size >= 3000 && i > start) { chunks.push([start, i]); start = i; size = 0; }
+    if (size >= budget && i > start) { chunks.push([start, i]); start = i; size = 0; }
   }
   if (start < segs.length) chunks.push([start, segs.length]);
   if (!chunks.length) chunks.push([0, segs.length]);
-
-  const onePass = canOnePass();
   log(onePass
     ? `结构化：${chunks.length} 个上下文块（一次成文：图文同模型，直接看图写）`
     : `结构化：${chunks.length} 个上下文块`);
@@ -1513,7 +1515,7 @@ async function buildOutline() {
   // 每个块挑一批候选帧，给一次成文用。
   // 关键：**按时间分层覆盖**，不能只挑分数最高的——否则某些步骤的时间段
   // 一张候选图都没有，模型只能干瞪眼，最后那些步骤要么没图、要么图注退化成步骤正文。
-  const MAX_IMGS = 24;
+  const MAX_IMGS = 30;
   function chunkFrames(lo, hi, want) {
     const inWin = frames.filter((f) => f.t >= lo - 2 && f.t <= hi + 2);
     const pool = (inWin.length ? inWin : frames).slice().sort((a, b) => a.t - b.t);
@@ -1535,12 +1537,15 @@ async function buildOutline() {
   async function outlineRange(a, b, depth) {
     depth = depth || 0;
     const spanSec = segs[b - 1].end - segs[a].start;
-    const maxSteps = Math.max(6, Math.min(20, Math.floor(spanSec / 25) + 2));
+    // 一次成文时把每块步骤数压小，让"图/步"比例足够高，模型才有余力认真挑图
+    const capSteps = onePass ? 7 : 20;
+    const maxSteps = Math.max(4, Math.min(capSteps, Math.floor(spanSec / 25) + 2));
     const transcriptText = segs.slice(a, b).map((s) => `[${s.i}] ${fmtTime(s.start)} ${s.text}`).join("\n");
     try {
       if (onePass) {
         // 图数量跟步骤数走：一步一张，再多留点余量给它挑
         const imgs = chunkFrames(segs[a].start, segs[b - 1].end, maxSteps * 2);
+        log(`  [${a}-${b}] ${maxSteps} 步 / ${imgs.length} 张候选图`);
         if (imgs.length) {
           const res = await callLlmWithImages(
             buildUserPrompt(title, dur, transcriptText, "", maxSteps, noTranscript, true),
@@ -1765,6 +1770,10 @@ function buildGuideHtml(title, storyboard, meta) {
   byline.push("共 " + chapters.length + " 章");
   byline.push(totalSteps + " 步");
 
+  // 章节 id 兜底：normalize 会给，但万一有别的调用路径没给，
+  // 目录里就会出现 href="#undefined" 的死链。
+  chapters.forEach((c, i) => { if (!c.id) c.id = "c" + (i + 1); });
+
   const toc = chapters.map((c, i) =>
     `<li><a href="#${c.id}">${esc(c.title)}</a><span class="cnt">${c.steps.length} 步</span></li>`
   ).join("\n      ");
@@ -1796,7 +1805,7 @@ function buildGuideHtml(title, storyboard, meta) {
       }
       bodyParts.push("</div>");
     }
-    bodyParts.push('<p class="back"><a href="#top">↑ 回到目录</a></p>');
+    bodyParts.push('<p class="back"><a href="#toc">↑ 回到目录</a></p>');
     bodyParts.push("</section>");
   });
 
@@ -1822,7 +1831,7 @@ function buildGuideHtml(title, storyboard, meta) {
     <div class="byline">${byline.map((b) => `<span>${b}</span>`).join("")}</div>
     ${lede}
   </header>
-  <nav class="toc">
+  <nav class="toc" id="toc">
     <h2>目录</h2>
     <ol>
       ${toc}
@@ -1901,7 +1910,14 @@ async function runPipeline() {
       duration: state.duration,
       lede: "",
     });
-    $("preview").srcdoc = state.guideHtml;
+    // 用 Blob URL 而不是 srcdoc：srcdoc 文档会继承父页面的 base URL，
+    // 于是预览里点「↑ 回到目录」（href="#top"）会被解析成 https://站点/#top，
+    // 把整个工具页嵌进预览框里。Blob URL 有自己的地址，锚点只在文档内跳。
+    if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+    state.previewUrl = URL.createObjectURL(
+      new Blob([state.guideHtml], { type: "text/html;charset=utf-8" })
+    );
+    $("preview").src = state.previewUrl;
     $("outCard").hidden = false;
     const figs = state.storyboard.chapters.reduce(
       (a, ch) => a + ch.steps.filter((s) => s.figureObj).length, 0
@@ -1950,8 +1966,12 @@ $("go").addEventListener("click", runPipeline);
 $("cancel").addEventListener("click", () => { state.aborted = true; log("正在停止…"); });
 $("dl").addEventListener("click", download);
 $("open").addEventListener("click", () => {
-  const w = window.open("", "_blank");
-  if (w) { w.document.write(state.guideHtml); w.document.close(); }
+  // 用 Blob URL 打开，而不是 document.write：about:blank 文档里的 #toc 会解析成
+  // about:blank#toc，锚点跳不动（和预览框里那个 srcdoc 的坑同源）。
+  const url = state.previewUrl || URL.createObjectURL(
+    new Blob([state.guideHtml], { type: "text/html;charset=utf-8" })
+  );
+  window.open(url, "_blank");
 });
 CFG_KEYS.forEach((k) => $(k).addEventListener("change", saveCfg));
 
