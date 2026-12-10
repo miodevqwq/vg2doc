@@ -646,6 +646,35 @@ class Server(ThreadingHTTPServer):
                 pass
 
 
+class TLSServer(Server):
+    """TLS 版 Server：**每个连接**在各自的工作线程里做握手。
+
+    千万不能写成 `tls_srv.socket = ctx.wrap_socket(listen_sock)`——
+    那样握手会在 accept 循环线程里串行执行，任何一个扫描器连上来不发数据，
+    整个 443 的 accept 就卡死（而 80 端口还正常，看起来像"假死"）。
+    线上 443 反复挂掉就是这么来的。
+    """
+
+    def __init__(self, addr, handler, ctx):
+        self.ctx = ctx
+        super().__init__(addr, handler)
+
+    def finish_request(self, request, client_address):
+        # 这段跑在工作线程里，慢客户端只会占它自己那个线程
+        try:
+            request.settimeout(20)          # 握手也别无限等
+            tls_conn = self.ctx.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError, ValueError):
+            return                          # 握手失败就丢弃，不影响别人
+        try:
+            super().finish_request(tls_conn, client_address)
+        finally:
+            try:
+                tls_conn.close()
+            except Exception:
+                pass
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -693,8 +722,7 @@ def main() -> int:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(args.tls_cert, args.tls_key)
-        tls_srv = Server((args.host, args.tls_port), Handler)
-        tls_srv.socket = ctx.wrap_socket(tls_srv.socket, server_side=True)
+        tls_srv = TLSServer((args.host, args.tls_port), Handler, ctx)
         threading.Thread(target=tls_srv.serve_forever, daemon=True).start()
         log(f"  HTTPS 已开启：https://{args.host}:{args.tls_port}")
 
