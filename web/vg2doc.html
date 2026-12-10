@@ -112,6 +112,11 @@
     font-size:12px; line-height:1.9; color:var(--ink3); text-align:center;
   }
   footer.legal p{margin:0}
+  /* 下载进度条 */
+  .dlwrap{margin-top:10px}
+  .dlbar{height:6px; background:var(--rule); border-radius:3px; overflow:hidden}
+  .dlbar > i{display:block; height:100%; width:0%; background:var(--accent); border-radius:3px; transition:width .15s linear}
+  .dltext{margin-top:5px; font-size:12px; color:var(--ink2); font-family:ui-monospace,Consolas,monospace}
 </style>
 </head>
 <body>
@@ -217,6 +222,10 @@
       <span class="sep">或</span>
       <input id="videoUrl" type="text" placeholder="https://b23.tv/xxxx 或任意视频页链接" style="flex:1; min-width:260px">
       <button class="ghost" id="loadUrl">读取地址</button>
+    </div>
+    <div id="dlWrap" class="dlwrap" hidden>
+      <div class="dlbar"><i id="dlFill"></i></div>
+      <div id="dlText" class="dltext"></div>
     </div>
     <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
       <input id="autoStart" type="checkbox" checked style="width:auto">
@@ -763,14 +772,74 @@ async function refreshLink(pageUrl) {
 
 /* 下载媒体：始终直连 CDN，服务器不转发任何视频字节。
    B 站对同一个签名 URL 有频率限制，被 403/429 时换一条新签名直链重试。 */
+/* ---------- 下载进度 ---------- */
+function fmtSize(bytes) {
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
+  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + " KB";
+  return bytes + " B";
+}
+
+function dlShow(show) {
+  const w = $("dlWrap");
+  if (w) w.hidden = !show;
+}
+
+function dlPaint(received, total, t0, done) {
+  const fill = $("dlFill"), text = $("dlText");
+  if (!fill || !text) return;
+  const pct = total > 0 ? Math.min(100, (received / total) * 100) : 0;
+  fill.style.width = (done && !total ? 100 : pct) + "%";
+  const secs = (performance.now() - t0) / 1000;
+  const speed = secs > 0.5 ? received / 1048576 / secs : 0;
+  // 速度太小或还没攒够样本就不显示，免得冒出「0.0 MB/s」这种像报错的字样
+  const sp = speed >= 0.1 ? ` · ${speed.toFixed(1)} MB/s` : "";
+  if (done) {
+    text.textContent = `下载完成 · ${fmtSize(received)}` + (total ? `（共 ${fmtSize(total)}）` : "");
+  } else if (total > 0) {
+    text.textContent = `${fmtSize(received)} / ${fmtSize(total)} · ${pct.toFixed(0)}%` + sp;
+  } else {
+    text.textContent = `已下载 ${fmtSize(received)}` + sp;
+  }
+}
+
+/* 流式读取响应体，边读边报进度；不支持流式时退回 blob() */
+async function readBlobWithProgress(resp) {
+  const total = Number(resp.headers.get("content-length") || 0);
+  const t0 = performance.now();
+  dlShow(true);
+  dlPaint(0, total, t0, false);
+
+  if (!resp.body || typeof resp.body.getReader !== "function") {
+    const b = await resp.blob();
+    dlPaint(b.size, b.size, t0, true);
+    return b;
+  }
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let received = 0, last = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    const now = performance.now();
+    if (now - last > 150) { last = now; dlPaint(received, total, t0, false); }
+  }
+  dlPaint(received, total || received, t0, true);
+  const type = resp.headers.get("content-type") || "video/mp4";
+  return new Blob(chunks, { type });
+}
+
 async function downloadMedia(resolved) {
   let url = resolved.mediaUrl;
   let lastErr = "";
 
   for (let round = 0; round < 3; round++) {
     try {
+      dlShow(true);
+      $("dlText").textContent = round === 0 ? "连接中…" : `重试中（第 ${round + 1} 次）…`;
       const resp = await fetch(url);
-      if (resp.ok) return await resp.blob();
+      if (resp.ok) return await readBlobWithProgress(resp);
       lastErr = "HTTP " + resp.status;
       if (![403, 429, 500, 502, 503, 504].includes(resp.status)) break;
     } catch (err) {
@@ -788,6 +857,7 @@ async function downloadMedia(resolved) {
     }
   }
 
+  dlShow(false);
   throw new Error(
     `直连 CDN 失败（${lastErr}）。B 站对同一链接有频率限制，等几十秒再点一次通常就好。`
   );
@@ -810,7 +880,7 @@ $("loadUrl").addEventListener("click", async () => {
       log("未配置解析服务，尝试直接读取（仅限允许跨域的直链）…");
       const resp = await fetch(url);
       if (!resp.ok) throw new Error("HTTP " + resp.status);
-      blob = await resp.blob();
+      blob = await readBlobWithProgress(resp);
       title = decodeURIComponent((url.split("?")[0].split("/").pop() || "视频")).replace(/\.[^.]+$/, "");
     }
     state.file = new File([blob], (title || "video") + ".mp4", { type: blob.type || "video/mp4" });
