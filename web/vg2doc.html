@@ -172,6 +172,10 @@
         <input id="thinkVision" type="checkbox" style="width:auto">
         <span>看图时使用思考模式（几乎无收益，不建议开）</span>
       </label>
+      <label class="f" style="flex-direction:row; align-items:center; gap:8px; margin-top:10px">
+        <input id="ctkNoThink" type="checkbox" style="width:auto">
+        <span>本地服务关思考（vLLM/llama.cpp 用 enable_thinking=false，否则 content 可能为空）</span>
+      </label>
 
       <hr class="divider">
       <div class="grid">
@@ -379,7 +383,7 @@ function checkAbort() {
 
 /* ---------- 配置持久化 ---------- */
 const CFG_KEYS = ["apiKey", "apiUrl", "llmModel", "visModel", "asrChunk", "resolverUrl", "noAuth",
-                  "thinkOutline", "thinkVision", "autoStart", "onePass",
+                  "thinkOutline", "thinkVision", "autoStart", "onePass", "ctkNoThink",
                   "llmUrl", "llmKey", "visUrl", "visKey", "asrUrl", "asrKey"];
 const CFG_DEFAULTS = {
   apiKey: "",
@@ -393,6 +397,7 @@ const CFG_DEFAULTS = {
   thinkVision: "",     // 看图默认关：60 次小调用，思考纯烧钱且几乎没有收益
   autoStart: "1",      // 读完链接自动开始生成（长视频用户会切走）
   onePass: "1",        // 图文同模型时，一次调用直接产出攻略（更省 token、细节不丢）
+  ctkNoThink: "",      // 本地 vLLM/llama.cpp：用 chat_template_kwargs.enable_thinking 关思考
   // 高级项：留空则回退到上面的共用值
   llmUrl: "",
   llmKey: "",
@@ -462,6 +467,7 @@ function cfg() {
     thinkOutline: !!($("thinkOutline") && $("thinkOutline").checked),
     thinkVision: !!($("thinkVision") && $("thinkVision").checked),
     onePass: !!($("onePass") && $("onePass").checked),
+    ctkNoThink: !!($("ctkNoThink") && $("ctkNoThink").checked),
   };
 }
 
@@ -491,15 +497,24 @@ function thinkingOff(base) {
 
 /* 按需开启思考。DeepSeek 默认就是开的，所以我们总是显式下发。
    换别家接口不带这个参数，免得对方 400。 */
+/* 按需开启思考。DeepSeek 默认就是开的，所以我们总是显式下发。
+   换别家接口不带这个参数，免得对方 400。
+   本地 vLLM / llama.cpp 这类服务用 chat_template_kwargs.enable_thinking 关思考，
+   独立开关控制，不硬塞给所有第三方接口。 */
 function thinkingParam(base, want) {
-  return /(^|\.)deepseek\.com/i.test(base || "")
-    ? { thinking: { type: want ? "enabled" : "disabled" } }
-    : {};
+  if (/(^|\.)deepseek\.com/i.test(base || "")) {
+    return { thinking: { type: want ? "enabled" : "disabled" } };
+  }
+  if (cfg().ctkNoThink && !want) {
+    return { chat_template_kwargs: { enable_thinking: false } };
+  }
+  return {};
 }
 
 /* ---------- 带超时的 JSON 请求 ---------- */
 async function postJson(url, body, key, opts) {
   opts = opts || {};
+  state.lastFetchUrl = url;
   const headers = { "Content-Type": "application/json" };
   if (key) headers["Authorization"] = "Bearer " + key;
   const ctrl = new AbortController();
@@ -648,6 +663,20 @@ async function resolverGet(path) {
 function explainFetchError(err) {
   const m = String(err && err.message ? err.message : err);
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) {
+    // 公网 https 页面调用 127.0.0.1/localhost 这类本地地址时，浏览器有两道关：
+    //   1. 混合内容：https 页面不能请求 http（localhost 通常豁免）
+    //   2. Private Network Access：公网页面访问本地网络，要求服务端回
+    //      Access-Control-Allow-Private-Network: true
+    const target = (state.lastFetchUrl || "");
+    const isLocal = /\/\/(127\.0\.0\.1|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(target);
+    const pageIsHttps = (typeof location !== "undefined") && location.protocol === "https:";
+    if (isLocal && (pageIsHttps || /^https:/.test(target))) {
+      return m + "（浏览器拦截了「公网页面 → 本地地址」的请求。让本地服务在响应里加一行 " +
+        "Access-Control-Allow-Private-Network: true；或者改用 http 的本地端口 / 本机打开的页面）";
+    }
+    if (isLocal) {
+      return m + "（接口不允许跨域或本地服务没起来。确认服务在跑，且响应带 Access-Control-Allow-Origin）";
+    }
     return m + "（多半是接口不允许跨域，或被浏览器拦截；检查 CORS 或换中转地址）";
   }
   return m;
