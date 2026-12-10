@@ -1,0 +1,9 @@
+[Unit]
+Description=vg2doc health check (auto-restart when 443/80 stops responding)
+After=vg2doc.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/vg2doc/server/vg2doc-healthcheck.sh
+# 自检本身要能在几秒内结束，别卡住
+TimeoutStartSec=30

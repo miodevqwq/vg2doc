@@ -128,6 +128,13 @@ sudo bash server/setup-https.sh 你的域名 你的邮箱
 自动签 Let's Encrypt 证书、写进 systemd 单元、装续期钩子。
 前置：域名已解析、80 端口公网可达、**443 已在安全组放行**。
 
+**装个看门狗**（推荐，尤其公网长期挂着）：每 2 分钟探一次健康检查，
+连续失败自动重启服务，重启后进冷却期防止反复重启。
+
+```bash
+sudo bash server/setup-healthcheck.sh
+```
+
 被 Let's Encrypt 的共享域名配额挡住时，可以换 ZeroSSL/Google GTS/SSL.com，
 具体命令见[使用指南](docs/使用指南.md#换一家-ca绕开-lets-encrypt-配额)。
 

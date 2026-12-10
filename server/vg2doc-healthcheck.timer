@@ -1,0 +1,11 @@
+[Unit]
+Description=Run vg2doc health check every 2 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=vg2doc-healthcheck.service
+
+[Install]
+WantedBy=timers.target
