@@ -440,6 +440,10 @@ def bili_resolve(page: str, fresh: bool = False) -> dict:
 class Handler(BaseHTTPRequestHandler):
     server_version = "vg2doc-bili/2.0"
     protocol_version = "HTTP/1.1"
+    # 连接级超时。不设的话，外网扫描器留下的半开连接会一直占着线程，
+    # 攒够就把 accept 队列（backlog 128）塞满，新请求全部超时——
+    # 线上真的这样死过一次：进程活着、80 还能通，443 直接排队排死。
+    timeout = 20
     static_dir: str = ""
     no_auth: bool = False
     rate_limit: int = 40
@@ -608,6 +612,38 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
+
+    # 同时处理的连接数上限。ThreadingHTTPServer 是"一个连接一个线程"，
+    # 不封顶的话，被扫描器反复半开就能把线程堆到几十上百个，
+    # 最后 accept 队列塞满、服务假死。封顶后多余连接排队等超时，至少不会拖垮进程。
+    MAX_WORKERS = 32
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._slots = threading.BoundedSemaphore(self.MAX_WORKERS)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(timeout=30):
+            # 排太久了，直接关掉这个连接，别让它继续占位
+            try:
+                request.close()
+            except Exception:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            try:
+                self._slots.release()
+            except Exception:
+                pass
 
 
 def main() -> int:
