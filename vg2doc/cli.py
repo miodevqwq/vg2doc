@@ -13,6 +13,7 @@ from . import outline as outline_mod
 from . import render as render_mod
 from . import transcribe as transcribe_mod
 from . import vision as vision_mod
+from . import __version__
 from .util import StepError, ensure_utf8_stdio, log, read_json, slugify, warn
 
 STAGES = ["acquire", "transcribe", "frames", "vision", "outline", "render"]
@@ -30,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  python -m vg2doc <url> -o out/x --no-llm      # 只出时间轴，不调用模型\n"
         ),
     )
+    p.add_argument("-V", "--version", action="version", version=f"vg2doc {__version__}")
     p.add_argument("src", help="视频 URL（B 站 / YouTube 等）或本地视频文件路径")
     p.add_argument("-o", "--out", help="输出目录（默认 out/<标题>）")
 
