@@ -140,7 +140,6 @@
       </label>
       <label class="f">视觉模型
         <input id="visModel" type="text" placeholder="deepseek-flash">
-        <span class="hint-inline">deepseek-flash 支持图像理解</span>
       </label>
     </div>
 
@@ -662,6 +661,9 @@ async function resolverGet(path) {
 
 function explainFetchError(err) {
   const m = String(err && err.message ? err.message : err);
+  // 已经解释过的错误（比如"直连 CDN 失败…等几十秒"）原样返回，
+  // 别在后面叠一句"是不是跨域"——那条 CDN 请求跟模型接口的跨域没关系，纯误导。
+  if (err && err.explained) return m;
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) {
     // 公网 https 页面调用 127.0.0.1/localhost 这类本地地址时，浏览器有两道关：
     //   1. 混合内容：https 页面不能请求 http（localhost 通常豁免）
@@ -887,9 +889,12 @@ async function downloadMedia(resolved) {
   }
 
   dlShow(false);
-  throw new Error(
+  // 标个记：这条信息已经解释清楚了，别再让 explainFetchError 往上叠「是不是跨域」的猜测
+  const e = new Error(
     `直连 CDN 失败（${lastErr}）。B 站对同一链接有频率限制，等几十秒再点一次通常就好。`
   );
+  e.explained = true;
+  throw e;
 }
 
 $("loadUrl").addEventListener("click", async () => {
